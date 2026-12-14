@@ -1,9 +1,11 @@
 import pandas as pd
+import joblib
+from pathlib import Path
 import src.features.build_features
 from xgboost import XGBClassifier
 
 
-def train():
+def make_train_test_split():
     df = src.features.build_features.load_db()
     df_pp = src.features.build_features.preprocess_data(df)
 
@@ -22,6 +24,9 @@ def train():
     X_test = test.drop(columns=["RainTomorrow", "Date"])
     y_test = test["RainTomorrow"]
 
+    return X_train, y_train, X_test, y_test
+
+def train_model(X_train, y_train):
     model = XGBClassifier(
         n_estimators=300,
         max_depth=5,
@@ -33,8 +38,12 @@ def train():
     #Train model
     model.fit(X_train, y_train)
 
-    return model
+    PROJECT_ROOT = Path(__file__).resolve().parents[2]
+    MODEL_PATH = PROJECT_ROOT / "model_artifacts" / "model.pkl"
+
+    joblib.dump(model, MODEL_PATH)
 
 
 if __name__ == "__main__":
-    model = train()
+    X_train, y_train, X_test, y_test = make_train_test_split()
+    train_model(X_train, y_train)

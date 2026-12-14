@@ -1,4 +1,6 @@
 import pandas as pd
+import joblib
+from pathlib import Path
 from sklearn.metrics import (
     accuracy_score,
     precision_score,
@@ -12,11 +14,13 @@ from sklearn.metrics import (
 )
 import src.models.training
 
+
 def predict(X_test):
 
     # Load trained model
-    X_train, y_train, X_test, y_test = src.models.training.make_train_test_split()
-    model = src.models.training.train_model(X_train, y_train)
+    PROJECT_ROOT = Path(__file__).resolve().parents[2]
+    MODEL_PATH = PROJECT_ROOT / "model_artifacts" / "model.pkl"
+    model = joblib.load(MODEL_PATH)
 
     # Predict
     y_pred = model.predict(X_test)
@@ -26,8 +30,9 @@ def predict(X_test):
 def probability(X_test):
 
     # Load trained model
-    X_train, y_train, X_test, y_test = src.models.training.make_train_test_split()
-    model = src.models.training.train_model(X_train, y_train)
+    PROJECT_ROOT = Path(__file__).resolve().parents[2]
+    MODEL_PATH = PROJECT_ROOT / "model_artifacts" / "model.pkl"
+    model = joblib.load(MODEL_PATH)
 
     # Probability
     y_proba = model.predict_proba(X_test)[:, 1]
