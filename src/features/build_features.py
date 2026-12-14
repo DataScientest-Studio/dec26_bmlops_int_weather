@@ -16,7 +16,7 @@ def load_db():
 
 def preprocess_data(df):
 
-    #Make cyclic feature out of day_of_year, keep Date aswell for train/test split
+    # Make cyclic feature out of day_of_year, keep Date aswell for train/test split
     df["Date"] = pd.to_datetime(df["Date"])
     day = df["Date"].dt.day_of_year
     period = np.where(df["Date"].dt.is_leap_year, 366, 365)
@@ -24,7 +24,7 @@ def preprocess_data(df):
     df["Date_sin"] = np.sin(angle)
     df["Date_cos"] = np.cos(angle)
 
-    #Make One-Hot-Encoding to the categorical columns
+    # Make One-Hot-Encoding to the categorical columns
     categorical_cols = [
         "Location",
         "WindGustDir",
@@ -38,7 +38,7 @@ def preprocess_data(df):
         dummy_na=True
     )
 
-    #map strings of RainToday and RainTomorrow to 0 and 1
+    # Map strings of RainToday and RainTomorrow to 0 and 1
     df["RainToday"] = df["RainToday"].map({"Yes": 1, "No": 0})
     df["RainTomorrow"] = df["RainTomorrow"].map({"Yes": 1, "No": 0})
 
@@ -46,5 +46,5 @@ def preprocess_data(df):
 
 if __name__ == "__main__":
     df = load_db()
-    df_preprocessed = preprocess_data(df)
-    print(df_preprocessed.head())
+    df_pp = preprocess_data(df)
+    print(df_pp.head())
