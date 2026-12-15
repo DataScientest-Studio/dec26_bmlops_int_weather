@@ -1,8 +1,15 @@
-import pandas as pd
-import joblib
+"Train a model."
+
 from pathlib import Path
-import src.features.build_features
+
+import joblib
+import pandas as pd
 from xgboost import XGBClassifier
+
+import src.features.build_features
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+MODEL_PATH = PROJECT_ROOT / "model_artifacts" / "model.pkl"
 
 
 def make_train_test_split():
@@ -34,13 +41,7 @@ def train_model(X_train, y_train):
         random_state=42,
         n_jobs=-1
     )
-
-    #Train model
     model.fit(X_train, y_train)
-
-    PROJECT_ROOT = Path(__file__).resolve().parents[2]
-    MODEL_PATH = PROJECT_ROOT / "model_artifacts" / "model.pkl"
-
     joblib.dump(model, MODEL_PATH)
 
 

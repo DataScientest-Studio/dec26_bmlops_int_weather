@@ -1,6 +1,9 @@
-import pandas as pd
-import joblib
+"Predict weather from a trained model."
+
 from pathlib import Path
+
+import joblib
+import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
     precision_score,
@@ -12,14 +15,16 @@ from sklearn.metrics import (
     classification_report,
     log_loss
 )
+
 import src.models.training
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+MODEL_PATH = PROJECT_ROOT / "model_artifacts" / "model.pkl"
 
 
 def predict(X_test):
 
     # Load trained model
-    PROJECT_ROOT = Path(__file__).resolve().parents[2]
-    MODEL_PATH = PROJECT_ROOT / "model_artifacts" / "model.pkl"
     model = joblib.load(MODEL_PATH)
 
     # Predict
@@ -30,8 +35,6 @@ def predict(X_test):
 def probability(X_test):
 
     # Load trained model
-    PROJECT_ROOT = Path(__file__).resolve().parents[2]
-    MODEL_PATH = PROJECT_ROOT / "model_artifacts" / "model.pkl"
     model = joblib.load(MODEL_PATH)
 
     # Probability
