@@ -1,5 +1,6 @@
 "Train a model."
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import joblib
@@ -9,7 +10,7 @@ from xgboost import XGBClassifier
 import src.features.build_features
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-MODEL_PATH = PROJECT_ROOT / "model_artifacts" / "model.pkl"
+MODEL_DIR = PROJECT_ROOT / "model_artifacts"
 
 
 def make_train_test_split():
@@ -42,10 +43,18 @@ def train_model(X_train, y_train):
         n_jobs=-1
     )
     model.fit(X_train, y_train)
-    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(model, MODEL_PATH)
+    return model
+
+def save_model(model):
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    model_path = MODEL_DIR / f"model_{timestamp}.pkl"
+    joblib.dump(model, model_path)
+    return model_path
 
 
 if __name__ == "__main__":
     X_train, y_train, X_test, y_test = make_train_test_split()
-    train_model(X_train, y_train)
+    model = train_model(X_train, y_train)
+    model_path = save_model(model)
+    

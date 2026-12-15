@@ -1,6 +1,7 @@
-from fastapi import FastAPI, Query, HTTPException, Response, Header, Body
+from fastapi import FastAPI, HTTPException, Response, File, UploadFile
 import pandas as pd
 from pydantic import BaseModel
+import sqlite3
 
 import src.features.build_features
 import src.models.predict
@@ -70,45 +71,22 @@ def predict(features: WeatherFeatures):
         Probability=float(y_prob[0])
     )
 
-
-""" @api.post(
-    '/training',
-    summary="Create a new question",
-    tags=["Administration"],
-    status_code=201,
-    responses={
-        201: {"description": "Question successfully created"},
-        401: {"description": "Invalid or missing credentials"},
-        403: {"description": "Admin privileges required"}
-    }
-)
-def create_question(
-    question: Question = Body(
-        ...,
-        description="New multiple-choice question to be added to the database"
-    ),
-    authorization: str | None = Header(
-        None,
-        description="Administrator credentials in the format Basic username:password"
-    )
-):
-    Creates a new question and saves it to the database.
-    Only authenticated users with administrator privileges
-    are allowed to create new questions.
-    
-    #Authenticate user
-    username = authenticate(authorization)
-
-    #Check admin privileges
-    if username != "admin":
-        raise HTTPException(
-            status_code=403,
-            detail="Admin privileges required"
+@api.post('/training', summary="Train a new prediction model based on new and historical data", tags=["Training"])
+def training(file: UploadFile = File(...)):
+    # Read uploaded CSV file
+    df_new = pd.read_csv(file.file)
+    # Store data into db
+    with sqlite3.connect("weather.db") as conn:
+        df_new.to_sql(
+            "weather_observations",
+            conn,
+            if_exists="append",
+            index=False
         )
-    
-    db = load_db()
-    new_question = pd.DataFrame([question.model_dump()])
-    db = pd.concat([db, new_question], ignore_index=True)
-    db.to_excel(para.path_excel, index=False)
-
-    return {"message": "Question successfully created"} """
+    # Prepare training and test data
+    X_train, y_train, X_test, y_test = src.models.training.make_train_test_split()
+    # Train a new model
+    model = src.models.training.train_model(X_train, y_train)
+    # Save the new model
+    model_path = src.models.training.save_model(model)
+    return {"message": "Model successfully trained."}
