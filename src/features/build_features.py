@@ -1,12 +1,16 @@
+"""Load data from databank and preprocess the features."""
+
 import numpy as np
 import pandas as pd
 from pathlib import Path
 import sqlite3
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DB_PATH = PROJECT_ROOT / "weather.db"
+
+
 def load_db():
 
-    PROJECT_ROOT = Path(__file__).resolve().parents[2]
-    DB_PATH = PROJECT_ROOT / "weather.db"
     with sqlite3.connect(DB_PATH) as conn:
         df = pd.read_sql_query(
             "SELECT * FROM weather_observations",
@@ -15,6 +19,7 @@ def load_db():
     return df
 
 def preprocess_data(df):
+    df = df.copy()
 
     # Make cyclic feature out of day_of_year, keep Date aswell for train/test split
     df["Date"] = pd.to_datetime(df["Date"])
