@@ -22,37 +22,28 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MODEL_PATH = PROJECT_ROOT / "model_artifacts" / "model.pkl"
 
 
-def predict(X_test):
+def load_model():
+    return joblib.load(MODEL_PATH)
 
-    # Load trained model
-    model = joblib.load(MODEL_PATH)
-
-    # Predict
+def predict_weather(model, X_test):
     y_pred = model.predict(X_test)
-
     return y_pred
 
-def probability(X_test):
+def probability_weather(model, X_test):
+    y_prob = model.predict_proba(X_test)[:, 1]
+    return y_prob
 
-    # Load trained model
-    model = joblib.load(MODEL_PATH)
-
-    # Probability
-    y_proba = model.predict_proba(X_test)[:, 1]
-
-    return y_proba
-
-def show_metrics(X_test, y_test):
-    y_pred = predict(X_test)
-    y_proba = probability(X_test)
+def show_metrics(model, X_test, y_test):
+    y_pred = predict_weather(model, X_test)
+    y_prob = probability_weather(model, X_test)
     metrics = {
         "accuracy": accuracy_score(y_test, y_pred),
         "precision": precision_score(y_test, y_pred),
         "recall": recall_score(y_test, y_pred),
         "f1": f1_score(y_test, y_pred),
-        "roc_auc": roc_auc_score(y_test, y_proba),
-        "average_precision": average_precision_score(y_test, y_proba),
-        "log_loss": log_loss(y_test, y_proba)
+        "roc_auc": roc_auc_score(y_test, y_prob),
+        "average_precision": average_precision_score(y_test, y_prob),
+        "log_loss": log_loss(y_test, y_prob)
     }
 
     for name, value in metrics.items():

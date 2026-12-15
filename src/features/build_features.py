@@ -45,7 +45,8 @@ def preprocess_data(df):
 
     # Map strings of RainToday and RainTomorrow to 0 and 1
     df["RainToday"] = df["RainToday"].map({"Yes": 1, "No": 0})
-    df["RainTomorrow"] = df["RainTomorrow"].map({"Yes": 1, "No": 0})
+    if "RainTomorrow" in df.columns:
+        df["RainTomorrow"] = df["RainTomorrow"].map({"Yes": 1, "No": 0})
 
     return df
 
@@ -53,3 +54,4 @@ if __name__ == "__main__":
     df = load_db()
     df_pp = preprocess_data(df)
     print(df_pp.head())
+    df_pp.dtypes.to_csv("src/data/raw/dtypes_pp.csv")
