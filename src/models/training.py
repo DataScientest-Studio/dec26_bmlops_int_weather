@@ -42,6 +42,7 @@ def train_model(X_train, y_train):
         n_jobs=-1
     )
     model.fit(X_train, y_train)
+    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(model, MODEL_PATH)
 
 
