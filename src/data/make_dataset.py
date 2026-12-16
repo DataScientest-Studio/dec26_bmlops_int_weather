@@ -49,7 +49,7 @@ def append_data(df):
             conn
         )
 
-        # Identify new observations
+        # Identify new observations and creates a new column named _merge
         df = df.merge(
             df_existing,
             on=["Date", "Location"],
@@ -57,7 +57,7 @@ def append_data(df):
             indicator=True
         )
 
-        # Keep only observations not yet stored
+        # Keep only observations not yet stored and delete column _merge
         df = df[df["_merge"] == "left_only"].drop(columns="_merge")
 
         # Store new observations

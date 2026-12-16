@@ -13,7 +13,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MODEL_DIR = PROJECT_ROOT / "model_artifacts"
 
 
-def make_train_test_split():
+def make_train_test_split(train_ratio=0.8):
     df = src.features.build_features.load_db()
     df_pp = src.features.build_features.preprocess_data(df)
 
@@ -21,9 +21,16 @@ def make_train_test_split():
     df_pp = df_pp.dropna(subset=["RainTomorrow"]).copy()
     df_pp["RainTomorrow"] = df_pp["RainTomorrow"].astype(int)
 
-    # Chronological split
-    train = df_pp[df_pp["Date"] < "2016-01-01"]
-    test = df_pp[df_pp["Date"] >= "2016-01-01"]
+    # Sort data chronologically
+    df_pp = df_pp.sort_values("Date")
+
+    # Determine split date
+    split_idx = int(len(df_pp) * train_ratio)
+    split_date = df_pp.iloc[split_idx]["Date"]
+
+    # Chronological split without overlapping dates
+    train = df_pp[df_pp["Date"] < split_date]
+    test = df_pp[df_pp["Date"] >= split_date]
 
     # Separate features and target
     X_train = train.drop(columns=["RainTomorrow", "Date"])
