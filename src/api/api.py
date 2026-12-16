@@ -7,6 +7,7 @@ import pandas as pd
 from pydantic import BaseModel
 import sqlite3
 
+import src.data.make_dataset
 import src.features.build_features
 import src.models.predict
 import src.models.training
@@ -58,7 +59,7 @@ class WeatherPrediction(BaseModel):
 def predict(features: WeatherFeatures):
     # Convert to dataframe
     features_df = pd.DataFrame([features.model_dump()])
-    
+
     # Preprocess data
     features_df_pp = src.features.build_features.preprocess_data(features_df)
 
@@ -90,25 +91,11 @@ def training(file: UploadFile = File(...)):
     df_new = pd.read_csv(file.file)
     print(f"csv file {file.filename} loaded.", flush=True)
 
-    # Check for missing values in key columns
-    if df_new[["Date", "Location"]].isna().any().any():
-        raise HTTPException(
-            status_code=400,
-            detail="Date and Location must not be missing."
-        )
-
-    # Store data into db
-    with sqlite3.connect("weather.db") as conn:
-        df_new.to_sql(
-            "weather_observations",
-            conn,
-            if_exists="append",
-            index=False
-        )
-    print(f"Data stored to databank.", flush=True)
+    # Store new data into db
+    src.data.make_dataset.append_data(df_new)
 
     # Prepare training and test data
-    X_train, y_train, X_test, y_test = src.models.training.make_train_test_split()
+    X_train, y_train, _, _ = src.models.training.make_train_test_split()
 
     # Train a new model
     model = src.models.training.train_model(X_train, y_train)

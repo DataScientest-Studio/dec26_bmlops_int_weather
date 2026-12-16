@@ -37,37 +37,35 @@ def load_csv_in_db():
 
 
 def append_data(df):
-    """Insert new observations and skip duplicates."""
 
-    df = df.copy()
+    # Remove duplicates within the new dataset
+    df = df.drop_duplicates(subset=["Date", "Location"])
 
-    # Check that key columns contain no missing values
-    if df[["Date", "Location"]].isna().any().any():
-        raise ValueError("Date and Location must not be missing.")
+    with sqlite3.connect(PATH_DIR_DB / "weather.db") as conn:
 
-    # Ensure consistent date format
-    df["Date"] = pd.to_datetime(df["Date"]).dt.strftime("%Y-%m-%d")
+        # Load existing keys from database
+        df_existing = pd.read_sql_query(
+            "SELECT Date, Location FROM weather_observations",
+            conn
+        )
 
-    # Convert missing values to None for SQLite
-    df = df.astype(object).where(pd.notna(df), None)
+        # Identify new observations
+        df = df.merge(
+            df_existing,
+            on=["Date", "Location"],
+            how="left",
+            indicator=True
+        )
 
-    # Prepare SQL statement
-    columns = ", ".join(
-        '"' + col.replace('"', '""') + '"'
-        for col in df.columns
-    )
-    placeholders = ", ".join(["?"] * len(df.columns))
+        # Keep only observations not yet stored
+        df = df[df["_merge"] == "left_only"].drop(columns="_merge")
 
-    query = f"""
-        INSERT INTO weather_observations ({columns})
-        VALUES ({placeholders})
-        ON CONFLICT(Date, Location) DO NOTHING
-    """
-    # Insert observations
-    with closing(sqlite3.connect(PATH_DIR_DB)) as conn, conn:
-        cursor = conn.executemany(
-            query,
-            df.itertuples(index=False, name=None)
+        # Store new observations
+        df.to_sql(
+            "weather_observations",
+            conn,
+            if_exists="append",
+            index=False
         )
 
 
