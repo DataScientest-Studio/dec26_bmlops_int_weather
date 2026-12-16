@@ -1,4 +1,4 @@
-"""Split an csv file into 5 parts same size."""
+"""Split an csv file into # parts same size."""
 
 from pathlib import Path
 
@@ -8,11 +8,18 @@ import pandas as pd
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PATH_DIR_CSV = PROJECT_ROOT / "src/data/raw"
 
-df = pd.read_csv(PATH_DIR_CSV / "weatherAUS.csv")
+def split_csv(parts_cnt):
 
-# Split DataFrame into five approximately equal parts
-indices = np.array_split(np.arange(len(df)), 5)
+    df = pd.read_csv(PATH_DIR_CSV / "weatherAUS.csv")
 
-# Save each part as a separate CSV file
-for i, idx in enumerate(indices, start=1):
-    df.iloc[idx].to_csv(PATH_DIR_CSV / f"weatherAUS_part_{i}.csv", index=False)
+    # Split DataFrame into five approximately equal parts
+    indices = np.array_split(np.arange(len(df)), parts_cnt)
+
+    # Save each part as a separate CSV file
+    for i, idx in enumerate(indices, start=1):
+        df.iloc[idx].to_csv(PATH_DIR_CSV / f"weatherAUS_part_{i}.csv", index=False)
+
+
+if __name__ == "__main__":
+    parts_cnt = 5
+    split_csv(parts_cnt)
