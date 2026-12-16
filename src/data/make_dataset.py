@@ -1,22 +1,30 @@
 """Read a csv weather file and store data into a databank."""
 
+from pathlib import Path
+
 import pandas as pd
 import sqlite3
 
-PATH_CSV = "src/data/raw/weatherAUS.csv"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PATH_DIR_CSV = PROJECT_ROOT / "src/data/raw"
 
 
-df = pd.read_csv(PATH_CSV)
+def load_csv_in_db():
+    df = pd.read_csv(PATH_DIR_CSV / "weatherAUS.csv")
 
-# Connect to database (create if not existing)
-with sqlite3.connect("weather.db") as conn:
+    # Connect to database (create if not existing)
+    with sqlite3.connect("weather.db") as conn:
 
-    # Store data in database
-    df.to_sql(
-        "weather_observations",
-        conn,
-        if_exists="fail",
-        index=False
-    )
+        # Store data in database
+        df.to_sql(
+            "weather_observations",
+            conn,
+            if_exists="fail",
+            index=False
+        )
 
-print(f"{len(df)} records successfully imported.")
+    print(f"{len(df)} records successfully imported.")
+
+
+if __name__ == "__main__":
+    load_csv_in_db()

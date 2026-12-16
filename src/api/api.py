@@ -47,7 +47,7 @@ class WeatherPrediction(BaseModel):
     RainTomorrow: bool
     Probability: float
 
-@api.post('/predict', summary="Predict if it is tomorrow raining", tags=["Prediction"], response_model=WeatherPrediction)
+@api.post('/predict', summary="Predict if it is raining tomorrow", tags=["Prediction"], response_model=WeatherPrediction)
 def predict(features: WeatherFeatures):
     # Convert to dataframe
     features_df = pd.DataFrame([features.model_dump()])
@@ -75,6 +75,7 @@ def predict(features: WeatherFeatures):
 def training(file: UploadFile = File(...)):
     # Read uploaded CSV file
     df_new = pd.read_csv(file.file)
+    print(f"csv file {file.file} loaded.", flush=True)
     # Store data into db
     with sqlite3.connect("weather.db") as conn:
         df_new.to_sql(
@@ -83,6 +84,7 @@ def training(file: UploadFile = File(...)):
             if_exists="append",
             index=False
         )
+    print(f"Data stored to databank.", flush=True)
     # Prepare training and test data
     X_train, y_train, X_test, y_test = src.models.training.make_train_test_split()
     # Train a new model
