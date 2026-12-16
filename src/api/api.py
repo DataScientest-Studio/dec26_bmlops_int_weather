@@ -1,10 +1,10 @@
-"""API for """
+"""Train & Predict weather API"""
 
 from pathlib import Path
 
 import pandas as pd
 import sqlite3
-from fastapi import FastAPI, HTTPException, Response, File, UploadFile
+from fastapi import FastAPI, File, UploadFile
 from pydantic import BaseModel
 
 import src.data.make_dataset
