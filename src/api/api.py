@@ -58,20 +58,26 @@ class WeatherPrediction(BaseModel):
 def predict(features: WeatherFeatures):
     # Convert to dataframe
     features_df = pd.DataFrame([features.model_dump()])
+    
     # Preprocess data
     features_df_pp = src.features.build_features.preprocess_data(features_df)
+
     # Load trained model and call predict and probability functions
     model = src.models.predict.load_model()
+
     # Align features with training data
     features_df_pp = features_df_pp.reindex(
         columns=model.feature_names_in_,
         fill_value=0
     )
+
     # Ensure numeric data types, as columns containing only None may have object dtype
     features_df_pp = features_df_pp.astype(float)
+
     # Generate predictions
     y_pred = src.models.predict.predict_weather(model, features_df_pp)
     y_prob = src.models.predict.probability_weather(model, features_df_pp)
+
     # Return result
     return WeatherPrediction(
         RainTomorrow=bool(y_pred[0]),
@@ -82,7 +88,15 @@ def predict(features: WeatherFeatures):
 def training(file: UploadFile = File(...)):
     # Read uploaded CSV file
     df_new = pd.read_csv(file.file)
-    print(f"csv file {file.file} loaded.", flush=True)
+    print(f"csv file {file.filename} loaded.", flush=True)
+
+    # Check for missing values in key columns
+    if df_new[["Date", "Location"]].isna().any().any():
+        raise HTTPException(
+            status_code=400,
+            detail="Date and Location must not be missing."
+        )
+
     # Store data into db
     with sqlite3.connect("weather.db") as conn:
         df_new.to_sql(
@@ -92,10 +106,14 @@ def training(file: UploadFile = File(...)):
             index=False
         )
     print(f"Data stored to databank.", flush=True)
+
     # Prepare training and test data
     X_train, y_train, X_test, y_test = src.models.training.make_train_test_split()
+
     # Train a new model
     model = src.models.training.train_model(X_train, y_train)
+
     # Save the new model
     model_path = src.models.training.save_model(model)
+
     return {"message": "Model successfully trained."}
