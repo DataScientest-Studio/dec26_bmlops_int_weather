@@ -2,10 +2,10 @@
 
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Response, File, UploadFile
 import pandas as pd
-from pydantic import BaseModel
 import sqlite3
+from fastapi import FastAPI, HTTPException, Response, File, UploadFile
+from pydantic import BaseModel
 
 import src.data.make_dataset
 import src.features.build_features
