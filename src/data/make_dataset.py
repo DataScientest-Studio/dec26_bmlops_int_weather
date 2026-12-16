@@ -11,8 +11,8 @@ PATH_DIR_CSV = PROJECT_ROOT / "src/data/raw"
 PATH_DIR_DB = PROJECT_ROOT / "src/data/database"
 
 
-def load_csv_in_db():
-    df = pd.read_csv(PATH_DIR_CSV / "weatherAUS.csv")
+def load_csv_in_db(csv_file):
+    df = pd.read_csv(PATH_DIR_CSV / csv_file)
 
     PATH_DIR_DB.mkdir(parents=True, exist_ok=True)
 
@@ -70,4 +70,6 @@ def append_data(df):
 
 
 if __name__ == "__main__":
-    load_csv_in_db()
+    #Initial load of csv into db
+    csv_file = "weatherAUS_part_1.csv"
+    load_csv_in_db(csv_file)

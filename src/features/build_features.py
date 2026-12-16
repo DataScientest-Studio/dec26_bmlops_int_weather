@@ -6,12 +6,12 @@ from pathlib import Path
 import sqlite3
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DB_PATH = PROJECT_ROOT / "weather.db"
+PATH_DIR_DB = PROJECT_ROOT / "src/data/database"
 
 
 def load_db():
 
-    with sqlite3.connect(DB_PATH) as conn:
+    with sqlite3.connect(PATH_DIR_DB / "weather.db") as conn:
         df = pd.read_sql_query(
             "SELECT * FROM weather_observations",
             conn
