@@ -9,8 +9,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PATH_DIR_CSV = PROJECT_ROOT / "src/data/raw"
 
 def split_csv(parts_cnt):
-
     df = pd.read_csv(PATH_DIR_CSV / "weatherAUS.csv")
+
+    # Convert Date to datetime
+    df["Date"] = pd.to_datetime(df["Date"])
+
+    # Sort data chronologically
+    df = df.sort_values("Date", ascending=True)
 
     # Split DataFrame into five approximately equal parts
     indices = np.array_split(np.arange(len(df)), parts_cnt)
