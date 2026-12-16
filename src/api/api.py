@@ -1,3 +1,7 @@
+"""API for """
+
+from pathlib import Path
+
 from fastapi import FastAPI, HTTPException, Response, File, UploadFile
 import pandas as pd
 from pydantic import BaseModel
@@ -6,6 +10,9 @@ import sqlite3
 import src.features.build_features
 import src.models.predict
 import src.models.training
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PATH_DIR_DB = PROJECT_ROOT / "src/data/database"
 
 
 api = FastAPI(
