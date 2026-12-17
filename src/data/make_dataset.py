@@ -2,7 +2,6 @@
 
 import pandas as pd
 import sqlite3
-from contextlib import closing
 
 from src.config import PATH_DIR_CSV, PATH_DIR_DB, NAME_DB
 

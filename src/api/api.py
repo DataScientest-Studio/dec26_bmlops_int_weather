@@ -1,14 +1,13 @@
 """Train & Predict weather API"""
 
 import pandas as pd
-import sqlite3
 from fastapi import FastAPI, File, UploadFile
 from pydantic import BaseModel
 
 import src.data.make_dataset
 import src.features.build_features
-import src.models.predict
-import src.models.training
+import src.models.predict_model
+import src.models.train_model
 
 
 api = FastAPI(
@@ -59,8 +58,8 @@ def predict(features: WeatherFeatures):
     features_df_pp = src.features.build_features.preprocess_data(features_df)
 
     # Load trained model and call predict and probability functions
-    latest_model_path = src.models.predict.grab_latest_model()
-    model = src.models.predict.load_model(latest_model_path)
+    latest_model_path = src.models.predict_model.grab_latest_model()
+    model = src.models.predict_model.load_model(latest_model_path)
 
     # Align features with training data
     features_df_pp = features_df_pp.reindex(
@@ -72,8 +71,8 @@ def predict(features: WeatherFeatures):
     features_df_pp = features_df_pp.astype(float)
 
     # Generate predictions
-    y_pred = src.models.predict.predict_weather(model, features_df_pp)
-    y_prob = src.models.predict.probability_weather(model, features_df_pp)
+    y_pred = src.models.predict_model.predict_weather(model, features_df_pp)
+    y_prob = src.models.predict_model.probability_weather(model, features_df_pp)
 
     # Return result
     return WeatherPrediction(
@@ -91,12 +90,12 @@ def training(file: UploadFile = File(...)):
     src.data.make_dataset.append_data(df_new)
 
     # Prepare training and test data
-    X_train, y_train, _, _ = src.models.training.make_train_test_split()
+    X_train, y_train, _, _ = src.models.train_model.make_train_test_split()
 
     # Train a new model
-    model = src.models.training.train_model(X_train, y_train)
+    model = src.models.train_model.train_model(X_train, y_train)
 
     # Save the new model
-    model_path = src.models.training.save_model(model)
+    model_path = src.models.train_model.save_model(model)
 
     return {"message": "Model successfully trained."}

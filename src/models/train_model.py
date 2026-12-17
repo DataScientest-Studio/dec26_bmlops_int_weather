@@ -3,7 +3,6 @@
 from datetime import datetime, timezone
 
 import joblib
-import pandas as pd
 from xgboost import XGBClassifier
 
 import src.features.build_features

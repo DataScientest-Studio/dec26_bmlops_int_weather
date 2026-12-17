@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import joblib
-import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
     precision_score,
@@ -14,7 +13,7 @@ from sklearn.metrics import (
     log_loss
 )
 
-import src.models.training
+import src.models.train_model
 from src.config import PATH_MODEL_DIR
 
 
@@ -51,5 +50,5 @@ def show_metrics(model, X_test, y_test):
 
 
 if __name__ == "__main__":
-    X_train, y_train, X_test, y_test = src.models.training.make_train_test_split()
+    X_train, y_train, X_test, y_test = src.models.train_model.make_train_test_split()
     show_metrics(X_test, y_test)
