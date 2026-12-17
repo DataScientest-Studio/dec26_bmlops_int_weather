@@ -1,7 +1,5 @@
 """Train & Predict weather API"""
 
-from pathlib import Path
-
 import pandas as pd
 import sqlite3
 from fastapi import FastAPI, File, UploadFile

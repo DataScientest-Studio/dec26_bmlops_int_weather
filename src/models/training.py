@@ -1,7 +1,6 @@
 "Train a model."
 
 from datetime import datetime, timezone
-from pathlib import Path
 
 import joblib
 import pandas as pd

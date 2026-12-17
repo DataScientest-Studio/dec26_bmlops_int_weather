@@ -1,7 +1,5 @@
 "Predict weather from a trained model."
 
-from pathlib import Path
-
 import joblib
 import pandas as pd
 from sklearn.metrics import (

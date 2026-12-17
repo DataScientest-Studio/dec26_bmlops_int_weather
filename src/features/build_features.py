@@ -3,7 +3,6 @@
 import numpy as np
 import pandas as pd
 import sqlite3
-from pathlib import Path
 
 from src.config import PATH_DIR_DB, NAME_DB
 

@@ -1,7 +1,5 @@
 """Read a csv weather file and store data into a databank."""
 
-from pathlib import Path
-
 import pandas as pd
 import sqlite3
 from contextlib import closing
