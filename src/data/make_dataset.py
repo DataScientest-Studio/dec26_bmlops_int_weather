@@ -13,7 +13,7 @@ def load_csv_in_db(csv_file):
     PATH_DIR_DB.mkdir(parents=True, exist_ok=True)
 
     # Connect to database (create if not existing)
-    with sqlite3.connect(PATH_DIR_DB / NAME_DB + ".db") as conn:
+    with sqlite3.connect(PATH_DIR_DB / f"{NAME_DB}.db") as conn:
 
         # Store data in database
         df.to_sql(

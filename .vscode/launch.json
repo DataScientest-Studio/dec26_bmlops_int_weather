@@ -5,6 +5,7 @@
             "name": "Run current Python file",
             "type": "debugpy",
             "request": "launch",
+            "purpose": ["debug-in-terminal"],
             "program": "${file}",
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",

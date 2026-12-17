@@ -1,5 +1,5 @@
 .venv/
 *.db
-model_artifacts/
+models/
 __pycache__/
 *.pyc
