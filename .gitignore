@@ -87,3 +87,23 @@ target/
 
 # Mypy cache
 .mypy_cache/
+
+# Virtual environments
+.venv/
+venv/
+
+# Model artifacts & MLflow local tracking
+models/
+*.joblib
+*.pkl
+mlruns/
+mlartifacts/
+
+# Project logs directory
+logs/
+
+# DVC cache and temporary files (keep .dvc metadata files tracked)
+.dvc/cache/
+.dvc/tmp/
+
+data/daily_batches/
