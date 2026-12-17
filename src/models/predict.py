@@ -17,13 +17,15 @@ from sklearn.metrics import (
 )
 
 import src.models.training
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-MODEL_PATH = PROJECT_ROOT / "model_artifacts" / "model.pkl"
+from src.config import PATH_MODEL_DIR
 
 
-def load_model():
-    return joblib.load(MODEL_PATH)
+def grab_latest_model():
+    latest_model_path = max(PATH_MODEL_DIR.glob("model_*.pkl"), default=None)
+    return latest_model_path
+
+def load_model(model_path: Path):
+    return joblib.load(model_path)
 
 def predict_weather(model, X_test):
     y_pred = model.predict(X_test)

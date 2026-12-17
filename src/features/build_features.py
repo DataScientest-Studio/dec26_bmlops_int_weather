@@ -5,13 +5,12 @@ import pandas as pd
 import sqlite3
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PATH_DIR_DB = PROJECT_ROOT / "src/data/database"
+from src.config import PATH_DIR_DB, NAME_DB
 
 
 def load_db():
 
-    with sqlite3.connect(PATH_DIR_DB / "weather.db") as conn:
+    with sqlite3.connect(PATH_DIR_DB / f"{NAME_DB}.db") as conn:
         df = pd.read_sql_query(
             "SELECT * FROM weather_observations",
             conn

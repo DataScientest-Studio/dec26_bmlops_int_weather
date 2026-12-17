@@ -12,9 +12,6 @@ import src.features.build_features
 import src.models.predict
 import src.models.training
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PATH_DIR_DB = PROJECT_ROOT / "src/data/database"
-
 
 api = FastAPI(
     title="Train & Predict weather API",
@@ -64,7 +61,8 @@ def predict(features: WeatherFeatures):
     features_df_pp = src.features.build_features.preprocess_data(features_df)
 
     # Load trained model and call predict and probability functions
-    model = src.models.predict.load_model()
+    latest_model_path = src.models.predict.grab_latest_model()
+    model = src.models.predict.load_model(latest_model_path)
 
     # Align features with training data
     features_df_pp = features_df_pp.reindex(

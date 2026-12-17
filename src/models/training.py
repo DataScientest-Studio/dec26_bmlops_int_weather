@@ -8,9 +8,7 @@ import pandas as pd
 from xgboost import XGBClassifier
 
 import src.features.build_features
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-MODEL_DIR = PROJECT_ROOT / "model_artifacts"
+from src.config import PATH_MODEL_DIR
 
 
 def make_train_test_split(train_ratio=0.8):
@@ -53,9 +51,9 @@ def train_model(X_train, y_train):
     return model
 
 def save_model(model):
-    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    PATH_MODEL_DIR.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
-    model_path = MODEL_DIR / f"model_{timestamp}.pkl"
+    model_path = PATH_MODEL_DIR / f"model_{timestamp}.pkl"
     joblib.dump(model, model_path)
     return model_path
 

@@ -6,9 +6,7 @@ import pandas as pd
 import sqlite3
 from contextlib import closing
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PATH_DIR_CSV = PROJECT_ROOT / "src/data/raw"
-PATH_DIR_DB = PROJECT_ROOT / "src/data/database"
+from src.config import PATH_DIR_CSV, PATH_DIR_DB, NAME_DB
 
 
 def load_csv_in_db(csv_file):
@@ -17,7 +15,7 @@ def load_csv_in_db(csv_file):
     PATH_DIR_DB.mkdir(parents=True, exist_ok=True)
 
     # Connect to database (create if not existing)
-    with sqlite3.connect(PATH_DIR_DB / "weather.db") as conn:
+    with sqlite3.connect(PATH_DIR_DB / NAME_DB + ".db") as conn:
 
         # Store data in database
         df.to_sql(
@@ -41,7 +39,7 @@ def append_data(df):
     # Remove duplicates within the new dataset
     df = df.drop_duplicates(subset=["Date", "Location"])
 
-    with sqlite3.connect(PATH_DIR_DB / "weather.db") as conn:
+    with sqlite3.connect(PATH_DIR_DB / f"{NAME_DB}.db") as conn:
 
         # Load existing keys from database
         df_existing = pd.read_sql_query(

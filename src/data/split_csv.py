@@ -5,8 +5,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PATH_DIR_CSV = PROJECT_ROOT / "src/data/raw"
+from src.config import PATH_DIR_CSV
+
 
 def split_csv(parts_cnt):
     df = pd.read_csv(PATH_DIR_CSV / "weatherAUS.csv")
