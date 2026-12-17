@@ -5,13 +5,13 @@ from datetime import datetime, timezone
 import joblib
 from xgboost import XGBClassifier
 
-import src.features.build_features
 from src.config import PATH_MODEL_DIR
+from src.features.build_features import load_db, preprocess_data
 
 
 def make_train_test_split(train_ratio=0.8):
-    df = src.features.build_features.load_db()
-    df_pp = src.features.build_features.preprocess_data(df)
+    df = load_db()
+    df_pp = preprocess_data(df)
 
     # Remove missing targets
     df_pp = df_pp.dropna(subset=["RainTomorrow"]).copy()

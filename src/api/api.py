@@ -4,10 +4,10 @@ import pandas as pd
 from fastapi import FastAPI, File, UploadFile
 from pydantic import BaseModel
 
-import src.data.make_dataset
-import src.features.build_features
-import src.models.predict_model
-import src.models.train_model
+from src.data.make_dataset import append_data
+from src.features.build_features import preprocess_data
+from src.models.predict_model import grab_latest_model, load_model, predict_weather, probability_weather
+from src.models.train_model import make_train_test_split, train_model, save_model
 
 
 api = FastAPI(
@@ -55,11 +55,11 @@ def predict(features: WeatherFeatures):
     features_df = pd.DataFrame([features.model_dump()])
 
     # Preprocess data
-    features_df_pp = src.features.build_features.preprocess_data(features_df)
+    features_df_pp = preprocess_data(features_df)
 
     # Load trained model and call predict and probability functions
-    latest_model_path = src.models.predict_model.grab_latest_model()
-    model = src.models.predict_model.load_model(latest_model_path)
+    latest_model_path = grab_latest_model()
+    model = load_model(latest_model_path)
 
     # Align features with training data
     features_df_pp = features_df_pp.reindex(
@@ -71,8 +71,8 @@ def predict(features: WeatherFeatures):
     features_df_pp = features_df_pp.astype(float)
 
     # Generate predictions
-    y_pred = src.models.predict_model.predict_weather(model, features_df_pp)
-    y_prob = src.models.predict_model.probability_weather(model, features_df_pp)
+    y_pred = predict_weather(model, features_df_pp)
+    y_prob = probability_weather(model, features_df_pp)
 
     # Return result
     return WeatherPrediction(
@@ -87,15 +87,15 @@ def training(file: UploadFile = File(...)):
     print(f"csv file {file.filename} loaded.", flush=True)
 
     # Store new data into db
-    src.data.make_dataset.append_data(df_new)
+    append_data(df_new)
 
     # Prepare training and test data
-    X_train, y_train, _, _ = src.models.train_model.make_train_test_split()
+    X_train, y_train, _, _ = make_train_test_split()
 
     # Train a new model
-    model = src.models.train_model.train_model(X_train, y_train)
+    model = train_model(X_train, y_train)
 
     # Save the new model
-    model_path = src.models.train_model.save_model(model)
+    model_path = save_model(model)
 
     return {"message": "Model successfully trained."}
