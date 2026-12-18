@@ -3,11 +3,38 @@
 from datetime import datetime, timezone
 
 import joblib
+import mlflow
 from xgboost import XGBClassifier
 
 from src.config import PATH_MODEL_DIR
 from src.features.build_features import load_db, preprocess_data
+from src.models.predict_model import evaluate_model
 
+
+def train():
+    X_train, y_train, X_test, y_test = make_train_test_split()
+
+    # Setup MLflow
+    mlflow.set_tracking_uri("http://127.0.0.1:5000")
+    experiment_name = "WeatherForecasting"
+    mlflow.set_experiment(experiment_name)
+
+    # Enable automatic tracking for XGBoost
+    mlflow.xgboost.autolog(
+        log_input_examples=True,
+        log_model_signatures=True,
+        silent=False
+    )
+
+    # Start an identified tracking session
+    with mlflow.start_run(run_name="XGBoost") as run:
+        model = train_model(X_train, y_train)
+        metrics = evaluate_model(model, X_test, y_test)
+
+        # Log metrics
+        mlflow.log_metrics(metrics)
+
+        print(f"Run complete! Artifacts saved to 'mlruns'")
 
 def make_train_test_split(train_ratio=0.8):
     df = load_db()
@@ -60,4 +87,7 @@ if __name__ == "__main__":
     X_train, y_train, X_test, y_test = make_train_test_split()
     model = train_model(X_train, y_train)
     model_path = save_model(model)
+
+    # MLflow test
+    train()
     

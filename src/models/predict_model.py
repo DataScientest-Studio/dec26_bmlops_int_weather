@@ -31,7 +31,7 @@ def probability_weather(model, X_test):
     y_prob = model.predict_proba(X_test)[:, 1]
     return y_prob
 
-def show_metrics(model, X_test, y_test):
+def evaluate_model(model, X_test, y_test):
     y_pred = predict_weather(model, X_test)
     y_prob = probability_weather(model, X_test)
     metrics = {
@@ -43,14 +43,8 @@ def show_metrics(model, X_test, y_test):
         "average_precision": average_precision_score(y_test, y_prob),
         "log_loss": log_loss(y_test, y_prob)
     }
-
-    for name, value in metrics.items():
-        print(f"{name}: {value:.4f}")
+    return metrics
 
 
 if __name__ == "__main__":
-    from src.models.train_model import make_train_test_split
-
-
-    X_train, y_train, X_test, y_test = make_train_test_split()
-    show_metrics(X_test, y_test)
+    pass
