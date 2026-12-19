@@ -17,23 +17,14 @@ from sklearn.metrics import (
 from src.config import PATH_MODEL_DIR, EXPERIMENT_NAME
 
 
-def evaluate(X_test, y_test):
-    # Determine Model URI
-    run_id = get_latest_run_id()
-
-    if run_id is None:
-        raise ValueError("No training run found.")
-
-    model_uri = f"runs:/{run_id}/model"
+def evaluate(model_uri, X_test, y_test):
+    # Configure MLflow
+    mlflow.set_tracking_uri("http://127.0.0.1:5000")
+    mlflow.set_experiment(EXPERIMENT_NAME)
 
     # Combine for mlflow.evaluate
     eval_data = X_test.copy()
     eval_data["RainTomorrow"] = y_test
-
-    print(f"Evaluating model: {model_uri}")
-
-    # Ensure we log to the same experiment as training
-    mlflow.set_experiment(EXPERIMENT_NAME)
 
     with mlflow.start_run(run_name="Model_Evaluation"):
         # Use mlflow.models.evaluate
@@ -50,7 +41,7 @@ def evaluate(X_test, y_test):
         clean_metrics = {k: v for k, v in result.metrics.items() if k in metrics_to_show}
         print(clean_metrics)
 
-def get_latest_run_id():
+def get_latest_mlflow_model_uri():
     try:
         # Search for the latest run in the experiment
         # order_by=["start_time DESC"] sorts the runs by start time in descending order
@@ -61,7 +52,9 @@ def get_latest_run_id():
             max_results=1
         )
         if not last_run.empty:
-            return last_run.iloc[0].run_id
+            latest_run_id = last_run.iloc[0].run_id
+            latest_model_uri = f"runs:/{latest_run_id}/model"
+            return latest_model_uri
     except Exception as e:
         pass
     return None
@@ -97,4 +90,10 @@ def evaluate_model(model, X_test, y_test):
 
 
 if __name__ == "__main__":
-    pass
+    from src.models.train_model import make_train_test_split
+
+
+    # MLflow test
+    X_train, y_train, X_test, y_test = make_train_test_split()
+    model_uri = get_latest_mlflow_model_uri()
+    evaluate(model_uri, X_test, y_test)
