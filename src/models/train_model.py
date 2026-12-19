@@ -6,18 +6,15 @@ import joblib
 import mlflow
 from xgboost import XGBClassifier
 
-from src.config import PATH_MODEL_DIR
+from src.config import PATH_MODEL_DIR, EXPERIMENT_NAME
 from src.features.build_features import load_db, preprocess_data
 from src.models.predict_model import evaluate_model
 
 
-def train():
-    X_train, y_train, X_test, y_test = make_train_test_split()
-
+def train(X_train, y_train, X_test, y_test):
     # Setup MLflow
     mlflow.set_tracking_uri("http://127.0.0.1:5000")
-    experiment_name = "WeatherForecasting"
-    mlflow.set_experiment(experiment_name)
+    mlflow.set_experiment(EXPERIMENT_NAME)
 
     # Enable automatic tracking for XGBoost
     mlflow.xgboost.autolog(
