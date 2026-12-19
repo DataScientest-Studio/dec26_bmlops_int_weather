@@ -20,7 +20,8 @@ def train(X_train, y_train):
     mlflow.xgboost.autolog(
         log_input_examples=True,
         log_model_signatures=True,
-        silent=False
+        silent=False,
+        registered_model_name="RainTomorrowClassifier"
     )
 
     # Start an identified tracking session
@@ -30,6 +31,7 @@ def train(X_train, y_train):
         print(f"Run complete! Artifacts saved to 'mlruns'")
 
 def make_train_test_split(train_ratio=0.8):
+
     df = load_db()
     df_pp = preprocess_data(df)
 
@@ -82,5 +84,5 @@ if __name__ == "__main__":
     model_path = save_model(model)
 
     # MLflow test
-    train(X_train, y_train, X_test, y_test)
+    train(X_train, y_train)
     

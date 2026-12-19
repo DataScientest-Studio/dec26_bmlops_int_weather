@@ -3,3 +3,9 @@
 models/
 __pycache__/
 *.pyc
+
+# MLflow
+mlartifacts/
+mlruns/
+mlflow.db
+mlflow.db-*

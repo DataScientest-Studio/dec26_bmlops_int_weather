@@ -28,7 +28,7 @@ def evaluate(model_uri, X_test, y_test):
 
     with mlflow.start_run(run_name="Model_Evaluation"):
         # Use mlflow.models.evaluate
-        result = mlflow.evaluate(
+        result = mlflow.models.evaluate(
             model=model_uri,
             data=eval_data,
             targets="RainTomorrow",
