@@ -47,7 +47,11 @@ def get_latest_mlflow_model_uri():
         # order_by=["start_time DESC"] sorts the runs by start time in descending order
         # max_results=1 returns only the latest run
         last_run = mlflow.search_runs(
-            experiment_names=[EXPERIMENT_NAME], 
+            experiment_names=[EXPERIMENT_NAME],
+            filter_string=(
+            "attributes.run_name = 'Model_Training' "
+            "AND attributes.status = 'FINISHED'"
+            ), 
             order_by=["start_time DESC"], 
             max_results=1
         )
