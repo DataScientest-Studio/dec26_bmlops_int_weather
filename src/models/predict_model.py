@@ -37,6 +37,9 @@ def evaluate(model_uri, X_test, y_test):
             model_type="classifier"
         )
 
+    metrics = result.metrics
+    return metrics
+
 def get_latest_mlflow_model_uri():
     try:
         # Search for the latest run in the experiment
@@ -106,4 +109,4 @@ if __name__ == "__main__":
     # run_id = "b9fc446052de4ad4b2b367f6e96c052a"
     # model_uri = f"runs:/{run_id}/model"
 
-    evaluate(model_uri, X_test, y_test)
+    metrics = evaluate(model_uri, X_test, y_test)
