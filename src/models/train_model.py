@@ -28,6 +28,11 @@ def train(X_train, y_train, hyperparams=None):
     with mlflow.start_run(run_name="Model_Training") as run:
         model = train_model(X_train, y_train, hyperparams)
 
+        mlflow.log_params({
+        "train_size": len(X_train),
+        "n_features": X_train.shape[1],
+        })
+
         print(f"Run complete! Artifacts saved to 'mlruns'")
 
 def make_train_test_split(train_ratio=0.8):
@@ -76,14 +81,14 @@ def save_model(model):
 
 if __name__ == "__main__":
     X_train, y_train, X_test, y_test = make_train_test_split()
-    model = train_model(X_train, y_train)
-    model_path = save_model(model)
-
-    # MLflow test
     hyperparams = {
     "n_estimators" : 100,
     "max_depth" : 5,
-    "learning_rate" : 0.05
+    "learning_rate" : 0.1
     }
+    model = train_model(X_train, y_train, hyperparams)
+    model_path = save_model(model)
+
+    # MLflow test
     train(X_train, y_train, hyperparams)
     

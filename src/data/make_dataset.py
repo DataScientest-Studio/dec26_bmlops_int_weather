@@ -66,5 +66,5 @@ def append_data(df):
 
 if __name__ == "__main__":
     #Initial load of csv into db
-    csv_file = "weatherAUS_part_1.csv"
+    csv_file = "weatherAUS.csv"
     load_csv_in_db(csv_file)
