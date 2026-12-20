@@ -11,7 +11,7 @@ PATH_MODEL_DIR = PROJECT_ROOT / "models"
 
 # Machine Learning
 EXPERIMENT_NAME = "WeatherForecasting"
-XGBOOST_PARAMS = {
+XGBOOST_PARAMS_DEFAULT = {
     "n_estimators" : 300,
     "max_depth" : 5,
     "learning_rate" : 0.05,

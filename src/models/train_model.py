@@ -6,9 +6,8 @@ import joblib
 import mlflow
 from xgboost import XGBClassifier
 
-from src.config import PATH_MODEL_DIR, EXPERIMENT_NAME, XGBOOST_PARAMS
+from src.config import PATH_MODEL_DIR, EXPERIMENT_NAME, XGBOOST_PARAMS_DEFAULT
 from src.features.build_features import load_db, preprocess_data
-from src.models.predict_model import evaluate_model
 
 
 def train(X_train, y_train, hyperparams=None):  
@@ -33,7 +32,6 @@ def train(X_train, y_train, hyperparams=None):
         "n_features": X_train.shape[1],
         })
 
-        print(f"Run complete! Artifacts saved to 'mlruns'")
         run_id = run.info.run_id
         print(f"Run saved with run_id {run_id}")
 
@@ -70,7 +68,7 @@ def make_train_test_split(train_ratio=0.8):
 
 def train_model(X_train, y_train, hyperparams=None):
     # Merge default and custom hyperparameters
-    hyperparams = XGBOOST_PARAMS | (hyperparams or {})
+    hyperparams = XGBOOST_PARAMS_DEFAULT | (hyperparams or {})
     model = XGBClassifier(**hyperparams)
     model.fit(X_train, y_train)
     return model
@@ -86,9 +84,9 @@ def save_model(model):
 if __name__ == "__main__":
     X_train, y_train, X_test, y_test = make_train_test_split()
     hyperparams = {
-    "n_estimators" : 100,
-    "max_depth" : 5,
-    "learning_rate" : 0.1
+    "n_estimators" : 500,
+    "max_depth" : 10,
+    "learning_rate" : 0.05
     }
     model = train_model(X_train, y_train, hyperparams)
     model_path = save_model(model)

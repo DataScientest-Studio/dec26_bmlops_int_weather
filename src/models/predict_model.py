@@ -28,18 +28,14 @@ def evaluate(model_uri, X_test, y_test):
 
     with mlflow.start_run(run_name="Model_Evaluation"):
         # Use mlflow.models.evaluate
+        model_info = mlflow.models.get_model_info(model_uri)
         result = mlflow.models.evaluate(
             model=model_uri,
+            model_id=model_info.model_id,
             data=eval_data,
             targets="RainTomorrow",
             model_type="classifier"
         )
-
-        print("\nEvaluation metrics logged to MLflow:")
-        # Print a clean subset of metrics
-        metrics_to_show = ["accuracy_score", "f1_score", "roc_auc"]
-        clean_metrics = {k: v for k, v in result.metrics.items() if k in metrics_to_show}
-        print(clean_metrics)
 
 def get_latest_mlflow_model_uri():
     try:
@@ -99,10 +95,15 @@ if __name__ == "__main__":
 
     # MLflow test
     X_train, y_train, X_test, y_test = make_train_test_split()
+
+    # Grab latest model version
     model_uri = get_latest_mlflow_model_uri()
-    # explizit call of model version via names
+
+    # Explizit call of model version via names
     # model_uri = "models:/RainTomorrowClassifier/1"
-    # explizit call of model version via run_id
+
+    # Explizit call of model version via run_id
     # run_id = "b9fc446052de4ad4b2b367f6e96c052a"
     # model_uri = f"runs:/{run_id}/model"
+
     evaluate(model_uri, X_test, y_test)
