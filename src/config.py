@@ -9,4 +9,12 @@ PATH_DIR_DB = PROJECT_ROOT / "src/data/database"
 NAME_DB = "weather"
 PATH_MODEL_DIR = PROJECT_ROOT / "models"
 
+# Machine Learning
 EXPERIMENT_NAME = "WeatherForecasting"
+XGBOOST_PARAMS = {
+    "n_estimators" : 300,
+    "max_depth" : 5,
+    "learning_rate" : 0.05,
+    "random_state": 42,
+    "n_jobs": -1
+}

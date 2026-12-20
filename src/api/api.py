@@ -1,7 +1,7 @@
 """Train & Predict weather API"""
 
 import pandas as pd
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, File, Form, UploadFile
 from pydantic import BaseModel
 
 from src.data.make_dataset import append_data
@@ -81,7 +81,21 @@ def predict(features: WeatherFeatures):
     )
 
 @api.post('/training', summary="Train a new prediction model based on new and historical data", tags=["Training"])
-def training(file: UploadFile = File(...)):
+def training(file: UploadFile = File(...),
+    n_estimators: int | None = Form(None, ge=1),
+    max_depth: int | None = Form(None, ge=1),
+    learning_rate: float | None = Form(None, gt=0, le=1)
+):
+    # Collect hyperparameters and remove None values
+    hyperparams = {
+        "n_estimators": n_estimators,
+        "max_depth": max_depth,
+        "learning_rate": learning_rate
+    }
+    hyperparams = {
+    k: v for k, v in hyperparams.items() if v is not None
+    }
+    
     # Read uploaded CSV file
     df_new = pd.read_csv(file.file)
     print(f"csv file {file.filename} loaded.", flush=True)
@@ -93,7 +107,7 @@ def training(file: UploadFile = File(...)):
     X_train, y_train, _, _ = make_train_test_split()
 
     # Train a new model
-    model = train_model(X_train, y_train)
+    model = train_model(X_train, y_train, hyperparams)
 
     # Save the new model
     model_path = save_model(model)

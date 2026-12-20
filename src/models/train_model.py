@@ -6,12 +6,12 @@ import joblib
 import mlflow
 from xgboost import XGBClassifier
 
-from src.config import PATH_MODEL_DIR, EXPERIMENT_NAME
+from src.config import PATH_MODEL_DIR, EXPERIMENT_NAME, XGBOOST_PARAMS
 from src.features.build_features import load_db, preprocess_data
 from src.models.predict_model import evaluate_model
 
 
-def train(X_train, y_train):
+def train(X_train, y_train, hyperparams=None):  
     # Setup MLflow
     mlflow.set_tracking_uri("http://127.0.0.1:5000")
     mlflow.set_experiment(EXPERIMENT_NAME)
@@ -26,7 +26,7 @@ def train(X_train, y_train):
 
     # Start an identified tracking session
     with mlflow.start_run(run_name="Model_Training") as run:
-        model = train_model(X_train, y_train)
+        model = train_model(X_train, y_train, hyperparams)
 
         print(f"Run complete! Artifacts saved to 'mlruns'")
 
@@ -59,14 +59,10 @@ def make_train_test_split(train_ratio=0.8):
 
     return X_train, y_train, X_test, y_test
 
-def train_model(X_train, y_train):
-    model = XGBClassifier(
-        n_estimators=300,
-        max_depth=5,
-        learning_rate=0.05,
-        random_state=42,
-        n_jobs=-1
-    )
+def train_model(X_train, y_train, hyperparams=None):
+    # Merge default and custom hyperparameters
+    hyperparams = XGBOOST_PARAMS | (hyperparams or {})
+    model = XGBClassifier(**hyperparams)
     model.fit(X_train, y_train)
     return model
 
@@ -84,5 +80,10 @@ if __name__ == "__main__":
     model_path = save_model(model)
 
     # MLflow test
-    train(X_train, y_train)
+    hyperparams = {
+    "n_estimators" : 100,
+    "max_depth" : 5,
+    "learning_rate" : 0.05
+    }
+    train(X_train, y_train, hyperparams)
     
