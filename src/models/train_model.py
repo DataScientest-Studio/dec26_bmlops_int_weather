@@ -34,6 +34,10 @@ def train(X_train, y_train, hyperparams=None):
         })
 
         print(f"Run complete! Artifacts saved to 'mlruns'")
+        run_id = run.info.run_id
+        print(f"Run saved with run_id {run_id}")
+
+    return run_id
 
 def make_train_test_split(train_ratio=0.8):
 
@@ -90,5 +94,5 @@ if __name__ == "__main__":
     model_path = save_model(model)
 
     # MLflow test
-    train(X_train, y_train, hyperparams)
+    run_id = train(X_train, y_train, hyperparams)
     

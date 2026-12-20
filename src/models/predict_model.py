@@ -100,4 +100,9 @@ if __name__ == "__main__":
     # MLflow test
     X_train, y_train, X_test, y_test = make_train_test_split()
     model_uri = get_latest_mlflow_model_uri()
+    # explizit call of model version via names
+    # model_uri = "models:/RainTomorrowClassifier/1"
+    # explizit call of model version via run_id
+    # run_id = "b9fc446052de4ad4b2b367f6e96c052a"
+    # model_uri = f"runs:/{run_id}/model"
     evaluate(model_uri, X_test, y_test)
