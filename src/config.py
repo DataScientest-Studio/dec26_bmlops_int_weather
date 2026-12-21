@@ -18,3 +18,8 @@ XGBOOST_PARAMS_DEFAULT = {
     "random_state": 42,
     "n_jobs": -1
 }
+
+# MLFlow
+MLFLOW_TRACKING_URI = "http://127.0.0.1:5000"
+MODEL_NAME = "RainTomorrowClassifier"
+MODEL_SELECTION_METRIC = "f1_score"

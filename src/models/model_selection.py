@@ -52,6 +52,7 @@ def get_champion():
 
 
 def compare_models(challenger_version, X_val, y_val):
+    """Compares challenger and champion on same dataset. Regardless if champion was evaluated before on other data."""
     # Evaluate challenger
     challenger_uri = f"models:/{MODEL_NAME}/{challenger_version}"
     challenger_metrics = evaluate(challenger_uri, X_val, y_val)

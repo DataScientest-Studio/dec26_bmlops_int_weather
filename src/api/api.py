@@ -5,9 +5,9 @@ from fastapi import FastAPI, File, Form, UploadFile
 from pydantic import BaseModel
 
 from src.data.make_dataset import append_data
-from src.features.build_features import preprocess_data
+from src.features.build_features import load_db, preprocess_data
 from src.models.predict_model import grab_latest_model, load_model, predict_weather, probability_weather
-from src.models.train_model import make_train_test_split, train_model, save_model
+from src.models.train_model import training_pipeline, train, make_train_test_split, train_model, save_model
 
 
 api = FastAPI(
@@ -103,13 +103,8 @@ def training(file: UploadFile = File(...),
     # Store new data into db
     append_data(df_new)
 
-    # Prepare training and test data
-    X_train, y_train, _, _ = make_train_test_split()
+    # MLFlow with champion-challenger
+    df = load_db()
+    results_dict = training_pipeline(df, hyperparams)
 
-    # Train a new model
-    model = train_model(X_train, y_train, hyperparams)
-
-    # Save the new model
-    model_path = save_model(model)
-
-    return {"message": "Model successfully trained."}
+    return results_dict

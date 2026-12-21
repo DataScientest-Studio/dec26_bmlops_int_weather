@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 import joblib
 import mlflow
+import pandas as pd
 from xgboost import XGBClassifier
 
 from src.config import PATH_MODEL_DIR, EXPERIMENT_NAME, XGBOOST_PARAMS_DEFAULT, MLFLOW_TRACKING_URI, MODEL_NAME
@@ -11,12 +12,16 @@ from src.features.build_features import load_db, preprocess_data
 from src.models.model_selection import set_challenger, get_champion, compare_models, promote_challenger, remove_challenger_alias
 
 
-def training_pipeline(hyperparams=None):
+def training_pipeline(df, hyperparams=None):
+    """Makes a chronological split.
+    Starts a training of a model with given (optional) hyperparams and logs with MLflow.
+    Makes the test the new challenger vs. the champion and promotes the challenger to champion if is better.
+    """
     # Prepare training and validation data
-    X_train, y_train, X_val, y_val = make_train_test_split()
+    X_train, y_train, X_val, y_val = make_train_val_split(df)
 
     # Train and register new model
-    run_id = train(X_train, y_train, hyperparams)
+    run_id = train_with_mlflow(X_train, y_train, hyperparams)
 
     # Assign challenger alias
     challenger_version = set_challenger(run_id)
@@ -35,15 +40,17 @@ def training_pipeline(hyperparams=None):
     # Remove challenger alias
     remove_challenger_alias()
 
-    return {
+    results_dict = {
         "run_id": run_id,
         "challenger_version": challenger_version,
         "champion_version": get_champion(),
         "promoted": bool(should_promote)
     }
 
+    return results_dict
 
-def train(X_train, y_train, hyperparams=None):  
+
+def train_with_mlflow(X_train, y_train, hyperparams=None):  
     # Setup MLflow
     mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
     mlflow.set_experiment(EXPERIMENT_NAME)
@@ -58,11 +65,11 @@ def train(X_train, y_train, hyperparams=None):
 
     # Start an identified tracking session
     with mlflow.start_run(run_name="Model_Training") as run:
-        model = train_model(X_train, y_train, hyperparams)
+        train_model(X_train, y_train, hyperparams)
 
         mlflow.log_params({
-        "train_size": len(X_train),
-        "n_features": X_train.shape[1],
+            "train_size": len(X_train),
+            "n_features": X_train.shape[1],
         })
 
         run_id = run.info.run_id
@@ -71,10 +78,9 @@ def train(X_train, y_train, hyperparams=None):
     return run_id
 
 
-def make_train_test_split(train_ratio=0.8):
-
-    df = load_db()
-    df_pp = preprocess_data(df)
+def make_train_val_split(df, train_ratio=0.8):
+    """Preprocesses the data and makes a chronological split."""
+    df_pp = preprocess_data(df.copy())
 
     # Remove missing targets
     df_pp = df_pp.dropna(subset=["RainTomorrow"]).copy()
@@ -88,17 +94,18 @@ def make_train_test_split(train_ratio=0.8):
     split_date = df_pp.iloc[split_idx]["Date"]
 
     # Chronological split without overlapping dates
-    train = df_pp[df_pp["Date"] < split_date]
+    # Exclude one day to account for the RainTomorrow forecast horizon
+    train = df_pp[df_pp["Date"] < split_date - pd.Timedelta(days=1)]
     test = df_pp[df_pp["Date"] >= split_date]
 
     # Separate features and target
     X_train = train.drop(columns=["RainTomorrow", "Date"])
     y_train = train["RainTomorrow"]
 
-    X_test = test.drop(columns=["RainTomorrow", "Date"])
-    y_test = test["RainTomorrow"]
+    X_val = test.drop(columns=["RainTomorrow", "Date"])
+    y_val = test["RainTomorrow"]
 
-    return X_train, y_train, X_test, y_test
+    return X_train, y_train, X_val, y_val
 
 
 def train_model(X_train, y_train, hyperparams=None):
@@ -117,13 +124,12 @@ def save_model(model):
 
 
 if __name__ == "__main__":
-    X_train, y_train, X_test, y_test = make_train_test_split()
+    # MLflow test with champion-challenger
+    df = load_db()
     hyperparams = {
-    "n_estimators" : 500,
-    "max_depth" : 10,
-    "learning_rate" : 0.05
+        "n_estimators": 200,
+        "max_depth": 10,
+        "learning_rate": 0.05
     }
-
-    # MLflow test
-    run_id = train(X_train, y_train, hyperparams)
+    results_dict = training_pipeline(df, hyperparams)
     

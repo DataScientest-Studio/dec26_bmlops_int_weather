@@ -17,14 +17,14 @@ from sklearn.metrics import (
 from src.config import PATH_MODEL_DIR, EXPERIMENT_NAME
 
 
-def evaluate(model_uri, X_test, y_test):
+def evaluate(model_uri, X_val, y_val):
     # Configure MLflow
     mlflow.set_tracking_uri("http://127.0.0.1:5000")
     mlflow.set_experiment(EXPERIMENT_NAME)
 
     # Combine for mlflow.evaluate
-    eval_data = X_test.copy()
-    eval_data["RainTomorrow"] = y_test
+    eval_data = X_val.copy()
+    eval_data["RainTomorrow"] = y_val
 
     with mlflow.start_run(run_name="Model_Evaluation"):
         # Use mlflow.models.evaluate
@@ -69,25 +69,25 @@ def grab_latest_model():
 def load_model(model_path: Path):
     return joblib.load(model_path)
 
-def predict_weather(model, X_test):
-    y_pred = model.predict(X_test)
+def predict_weather(model, X_val):
+    y_pred = model.predict(X_val)
     return y_pred
 
-def probability_weather(model, X_test):
-    y_prob = model.predict_proba(X_test)[:, 1]
+def probability_weather(model, X_val):
+    y_prob = model.predict_proba(X_val)[:, 1]
     return y_prob
 
-def evaluate_model(model, X_test, y_test):
-    y_pred = predict_weather(model, X_test)
-    y_prob = probability_weather(model, X_test)
+def evaluate_model(model, X_val, y_val):
+    y_pred = predict_weather(model, X_val)
+    y_prob = probability_weather(model, X_val)
     metrics = {
-        "accuracy": accuracy_score(y_test, y_pred),
-        "precision": precision_score(y_test, y_pred),
-        "recall": recall_score(y_test, y_pred),
-        "f1": f1_score(y_test, y_pred),
-        "roc_auc": roc_auc_score(y_test, y_prob),
-        "average_precision": average_precision_score(y_test, y_prob),
-        "log_loss": log_loss(y_test, y_prob)
+        "accuracy": accuracy_score(y_val, y_pred),
+        "precision": precision_score(y_val, y_pred),
+        "recall": recall_score(y_val, y_pred),
+        "f1": f1_score(y_val, y_pred),
+        "roc_auc": roc_auc_score(y_val, y_prob),
+        "average_precision": average_precision_score(y_val, y_prob),
+        "log_loss": log_loss(y_val, y_prob)
     }
     return metrics
 
@@ -97,7 +97,7 @@ if __name__ == "__main__":
 
 
     # MLflow test
-    X_train, y_train, X_test, y_test = make_train_test_split()
+    X_train, y_train, X_val, y_val = make_train_test_split()
 
     # Grab latest model version
     model_uri = get_latest_mlflow_model_uri()
@@ -109,4 +109,4 @@ if __name__ == "__main__":
     # run_id = "b9fc446052de4ad4b2b367f6e96c052a"
     # model_uri = f"runs:/{run_id}/model"
 
-    metrics = evaluate(model_uri, X_test, y_test)
+    metrics = evaluate(model_uri, X_val, y_val)
