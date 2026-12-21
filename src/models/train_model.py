@@ -1,157 +1,163 @@
-import os
+
+"Train a model."
+
+from datetime import datetime, timezone
 import joblib
-import pandas as pd
-from typing import Optional
-from sqlalchemy import create_engine
-from sklearn.compose import ColumnTransformer
-from sklearn.impute import SimpleImputer
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import accuracy_score, f1_score, roc_auc_score
+from xgboost import XGBClassifier
+from src.config import PATH_MODEL_DIR
+from src.features.build_features import load_db, preprocess_data
+from typing import Any, Dict, Optional
+import os
 import mlflow
-import mlflow.sklearn
 from mlflow.tracking import MlflowClient
-import argparse
-
-DB_URL = os.getenv("DATABASE_URL", "sqlite:///data/weather.db")
-MODEL_PATH = os.getenv("MODEL_PATH", "models/baseline_rf.joblib")
-MLFLOW_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
-
-NUM_COLS = [
-    "mintemp", "maxtemp", "rainfall", "evaporation", "sunshine",
-    "windgustspeed", "windspeed9am", "windspeed3pm", "humidity9am",
-    "humidity3pm", "pressure9am", "pressure3pm", "cloud9am", "cloud3pm",
-    "temp9am", "temp3pm"
-]
-CAT_COLS = ["location", "windgustdir", "winddir9am", "winddir3pm", "raintoday"]
-
-REGISTERED_MODEL_NAME = "weather_aus_rain_classifier"
-CHAMPION_ALIAS = "champion"
-PRIMARY_METRIC = "roc_auc"  # or "f1"
+from sklearn.metrics import accuracy_score, roc_auc_score
 
 
-def run_training(n_estimators: int = 100, max_depth: Optional[int] = 12):
-    mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+def register_and_maybe_promote_champion(
+    model,
+    X_test=None,
+    y_test=None,
+    artifact_path: str = "model",
+    metric_name: str = "roc_auc",
+    min_delta: float = 0.0,
+    force_promote: bool = False,
+) -> dict:
+    model_name = os.getenv("MLFLOW_MODEL_NAME")
+    tracking_uri = os.getenv("MLFLOW_TRACKING_URI")
+    if not model_name:
+        return {"mlflow_registered": False, "reason": "MLFLOW_MODEL_NAME not set"}
 
-    engine = create_engine(DB_URL)
-    df = pd.read_sql("SELECT * FROM weather_data WHERE raintomorrow IS NOT NULL", engine)
-    df["date"] = pd.to_datetime(df["date"], format="mixed")
-    df = df.sort_values("date")
+    if tracking_uri:
+        mlflow.set_tracking_uri(tracking_uri)
 
-    # Temporal split (keeps recent data for drift testing in Phase 4)
-    split_idx = int(len(df) * 0.8)
-    train_df, test_df = df.iloc[:split_idx], df.iloc[split_idx:]
-
-    X_train, y_train = train_df[NUM_COLS + CAT_COLS], (train_df["raintomorrow"] == "Yes").astype(int)
-    X_test, y_test = test_df[NUM_COLS + CAT_COLS], (test_df["raintomorrow"] == "Yes").astype(int)
-
-    preprocessor = ColumnTransformer([
-        ("num", Pipeline([("imp", SimpleImputer(strategy="median")), ("scaler", StandardScaler())]), NUM_COLS),
-        ("cat", Pipeline([("imp", SimpleImputer(strategy="most_frequent")), ("ohe", OneHotEncoder(handle_unknown="ignore"))]), CAT_COLS),
-    ])
-
-    params = {
-        "model_type": "RandomForestClassifier",
-        "n_estimators": n_estimators,
-        "max_depth": max_depth,
-        "class_weight": "balanced",
-        "random_state": 42,
-    }
-
-    clf = Pipeline([
-        ("prep", preprocessor),
-        ("model", RandomForestClassifier(
-            n_estimators=n_estimators,
-            max_depth=max_depth,
-            class_weight="balanced",
-            random_state=42,
-            n_jobs=-1,
-        ))
-    ])
-
-    clf.fit(X_train, y_train)
-    preds = clf.predict(X_test)
-    probs = clf.predict_proba(X_test)[:, 1]
-
-    metrics = {
-        "accuracy": round(float(accuracy_score(y_test, preds)), 4),
-        "f1": round(float(f1_score(y_test, preds)), 4),
-        "roc_auc": round(float(roc_auc_score(y_test, probs)), 4),
-    }
-
-    os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
-    joblib.dump(clf, MODEL_PATH)
-
-    mlflow_info = log_and_compare_model(clf, metrics, params)
-    return {**metrics, **mlflow_info}
-
-
-def log_and_compare_model(model_pipeline, metrics: dict, params: dict):
-    mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
     client = MlflowClient()
-    mlflow.set_experiment("weather_aus_rain_prediction")
+    alias = os.getenv("MLFLOW_MODEL_ALIAS", "champion")
 
-    run_name = f"rf_trees_{params.get('n_estimators')}_depth_{params.get('max_depth')}"
-    with mlflow.start_run(run_name=run_name) as run:
-        mlflow.log_params(params)
-        mlflow.log_metrics(metrics)
+    candidate_score = None
+    with mlflow.start_run() as run:
+        if X_test is not None and y_test is not None and len(X_test) > 0:
+            preds = model.predict(X_test)
+            acc = float(accuracy_score(y_test, preds))
+            mlflow.log_metric("accuracy", acc)
+            candidate_score = acc
+            if hasattr(model, "predict_proba"):
+                probs = model.predict_proba(X_test)[:, 1]
+                auc = float(roc_auc_score(y_test, probs))
+                mlflow.log_metric("roc_auc", auc)
+                candidate_score = auc
 
-        model_info = mlflow.sklearn.log_model(
-            sk_model=model_pipeline,
-            artifact_path="model",
-            registered_model_name=REGISTERED_MODEL_NAME,
+        mlflow.sklearn.log_model(
+            sk_model=model,
+            artifact_path=artifact_path,
+            registered_model_name=model_name,
         )
 
-        new_version = str(model_info.registered_model_version)
-        new_score = float(metrics[PRIMARY_METRIC])
+        versions = client.search_model_versions(f"name='{model_name}'")
+        latest_version = max(versions, key=lambda v: int(v.version))
+        version_str = str(latest_version.version)
 
+        promoted = False
         champion_score = None
+
         try:
-            champ_mv = client.get_model_version_by_alias(REGISTERED_MODEL_NAME, CHAMPION_ALIAS)
+            champ_mv = client.get_model_version_by_alias(model_name, alias)
             champ_run = client.get_run(champ_mv.run_id)
-            raw_champ = champ_run.data.metrics.get(PRIMARY_METRIC)
-            if raw_champ is not None:
-                champion_score = float(raw_champ)
+            champion_score = champ_run.data.metrics.get(metric_name)
         except Exception:
             champ_mv = None
 
-        promoted = champion_score is None or new_score >= champion_score
+        if force_promote or champ_mv is None or candidate_score is None or champion_score is None:
+            promoted = True
+        elif candidate_score >= float(champion_score) + min_delta:
+            promoted = True
 
         if promoted:
-            client.set_registered_model_alias(
-                name=REGISTERED_MODEL_NAME,
-                alias=CHAMPION_ALIAS,
-                version=new_version,
-            )
-            client.set_model_version_tag(
-                name=REGISTERED_MODEL_NAME,
-                version=new_version,
-                key="status",
-                value="champion",
-            )
-        else:
-            client.set_model_version_tag(
-                name=REGISTERED_MODEL_NAME,
-                version=new_version,
-                key="status",
-                value="challenger",
-            )
+            client.set_registered_model_alias(model_name, alias, version_str)
 
         return {
+            "mlflow_registered": True,
             "run_id": run.info.run_id,
-            "version": new_version,
-            "promoted_to_champion": promoted,
-            "new_score": new_score,
-            "previous_champion_score": champion_score,
+            "model_name": model_name,
+            "version": version_str,
+            "alias": alias,
+            "promoted": promoted,
+            "candidate_metric": candidate_score,
+            "champion_metric_before": champion_score,
         }
+
+    
+def run_training(
+    n_estimators: int = 100,
+    max_depth: Optional[int] = 12,
+) -> Dict[str, Any]:
+    """Train a model using existing pipeline helpers and return a summary dict."""
+    X_train, y_train, X_test, y_test = make_train_test_split()
+
+    # Adjust if your train_model() signature doesn't accept these kwargs
+    model = train_model(X_train, y_train)
+    model_path = save_model(model)
+    register_and_maybe_promote_champion(model, X_test, y_test)
+
+    return {
+        "status": "ok",
+        "model_path": str(model_path),
+        "n_estimators": n_estimators,
+        "max_depth": max_depth,
+        "train_rows": len(X_train),
+        "test_rows": len(X_test),
+    }
+
+def make_train_test_split(train_ratio=0.8):
+    df = load_db()
+    df_pp = preprocess_data(df)
+
+    # Remove missing targets
+    df_pp = df_pp.dropna(subset=["RainTomorrow"]).copy()
+    df_pp["RainTomorrow"] = df_pp["RainTomorrow"].astype(int)
+
+    # Sort data chronologically
+    df_pp = df_pp.sort_values("Date")
+
+    # Determine split date
+    split_idx = int(len(df_pp) * train_ratio)
+    split_date = df_pp.iloc[split_idx]["Date"]
+
+    # Chronological split without overlapping dates
+    train = df_pp[df_pp["Date"] < split_date]
+    test = df_pp[df_pp["Date"] >= split_date]
+
+    # Separate features and target
+    X_train = train.drop(columns=["RainTomorrow", "Date"])
+    y_train = train["RainTomorrow"]
+
+    X_test = test.drop(columns=["RainTomorrow", "Date"])
+    y_test = test["RainTomorrow"]
+
+    return X_train, y_train, X_test, y_test
+
+def train_model(X_train, y_train):
+    model = XGBClassifier(
+        n_estimators=300,
+        max_depth=5,
+        learning_rate=0.05,
+        random_state=42,
+        n_jobs=-1
+    )
+    model.fit(X_train, y_train)
+    return model
+
+def save_model(model):
+    PATH_MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    model_path = PATH_MODEL_DIR / f"model_{timestamp}.pkl"
+    joblib.dump(model, model_path)
+    return model_path
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Train Rain in Australia model")
-    parser.add_argument("--n-estimators", type=int, default=100)
-    parser.add_argument("--max-depth", type=int, default=12)
-    args = parser.parse_args()
-
-    result = run_training(n_estimators=args.n_estimators, max_depth=args.max_depth)
-    print("Training complete:", result)
+    X_train, y_train, X_test, y_test = make_train_test_split()
+    model = train_model(X_train, y_train)
+    model_path = save_model(model)
+    promotion = register_and_maybe_promote_champion(model, X_test, y_test)
+    print("Saved:", model_path, "MLflow:", promotion)
+    

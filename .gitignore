@@ -107,3 +107,6 @@ logs/
 .dvc/tmp/
 
 data/daily_batches/
+
+reports/
+drift_report.html
