@@ -11,7 +11,7 @@ import os
 import mlflow
 from mlflow.tracking import MlflowClient
 from sklearn.metrics import accuracy_score, roc_auc_score
-
+from src.config import PATH_MODEL_DIR, PROJECT_ROOT
 
 def register_and_maybe_promote_champion(
     model,
@@ -22,8 +22,8 @@ def register_and_maybe_promote_champion(
     min_delta: float = 0.0,
     force_promote: bool = False,
 ) -> dict:
-    model_name = os.getenv("MLFLOW_MODEL_NAME")
-    tracking_uri = os.getenv("MLFLOW_TRACKING_URI")
+    model_name = os.getenv("MLFLOW_MODEL_NAME", "weather_aus_rain_classifier")
+    tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
     if not model_name:
         return {"mlflow_registered": False, "reason": "MLFLOW_MODEL_NAME not set"}
 
@@ -34,6 +34,10 @@ def register_and_maybe_promote_champion(
     alias = os.getenv("MLFLOW_MODEL_ALIAS", "champion")
 
     candidate_score = None
+    experiment = "weather_aus_rain"
+    if mlflow.get_experiment_by_name(experiment) is None:
+        mlflow.create_experiment(experiment, artifact_location=(PROJECT_ROOT / "mlruns").as_uri())
+    mlflow.set_experiment(experiment)
     with mlflow.start_run() as run:
         if X_test is not None and y_test is not None and len(X_test) > 0:
             preds = model.predict(X_test)
@@ -49,6 +53,7 @@ def register_and_maybe_promote_champion(
         mlflow.sklearn.log_model(
             sk_model=model,
             artifact_path=artifact_path,
+            serialization_format="cloudpickle",
             registered_model_name=model_name,
         )
 
@@ -93,10 +98,9 @@ def run_training(
     """Train a model using existing pipeline helpers and return a summary dict."""
     X_train, y_train, X_test, y_test = make_train_test_split()
 
-    # Adjust if your train_model() signature doesn't accept these kwargs
-    model = train_model(X_train, y_train)
+    model = train_model(X_train, y_train, n_estimators, max_depth)
     model_path = save_model(model)
-    register_and_maybe_promote_champion(model, X_test, y_test)
+    promotion = register_and_maybe_promote_champion(model, X_test, y_test)
 
     return {
         "status": "ok",
@@ -105,6 +109,7 @@ def run_training(
         "max_depth": max_depth,
         "train_rows": len(X_train),
         "test_rows": len(X_test),
+        "mlflow": promotion,
     }
 
 def make_train_test_split(train_ratio=0.8):
@@ -135,10 +140,10 @@ def make_train_test_split(train_ratio=0.8):
 
     return X_train, y_train, X_test, y_test
 
-def train_model(X_train, y_train):
+def train_model(X_train, y_train, n_estimators=300, max_depth=5):
     model = XGBClassifier(
-        n_estimators=300,
-        max_depth=5,
+        n_estimators=n_estimators,
+        max_depth=max_depth,
         learning_rate=0.05,
         random_state=42,
         n_jobs=-1

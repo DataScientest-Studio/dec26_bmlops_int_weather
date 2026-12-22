@@ -61,13 +61,8 @@ def show_metrics(model, X_test, y_test):
 
 def _try_load_mlflow_champion() -> Optional[Tuple[Any, str]]:
     """Attempt to load MLflow model alias @champion if configured and reachable."""
-    model_name = os.getenv("MLFLOW_MODEL_NAME")
-    if not model_name:
-        return None
-
-    tracking_uri = os.getenv("MLFLOW_TRACKING_URI")
-    if tracking_uri:
-        mlflow.set_tracking_uri(tracking_uri)
+    model_name = os.getenv("MLFLOW_MODEL_NAME", "weather_aus_rain_classifier")
+    mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"))
 
     alias = os.getenv("MLFLOW_MODEL_ALIAS", "champion")
     model_uri = f"models:/{model_name}@{alias}"

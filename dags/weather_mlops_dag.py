@@ -32,7 +32,7 @@ with DAG(
     @task
     def extract_transform_load_data(use_open_meteo: bool = False, days_ago: int = 1) -> Dict[str, Any]:
         """Step 1: Ingest the next simulated daily batch or recent Open-Meteo data into the DB."""
-        from src.data.make_dataset import (
+        from src.data.daily_batches import (
             fetch_open_meteo_recent_batch,
             ingest_batch_df,
             simulate_next_day_batch,
@@ -56,8 +56,8 @@ with DAG(
     @task
     def train_and_evaluate_model(
         etl_summary: Dict[str, Any],
-        n_estimators: int = 100,
-        max_depth: int = 12,
+        n_estimators: int = 300,
+        max_depth: int = 5,
     ) -> Dict[str, Any]:
         """Step 2: Call FastAPI POST /training/ to train, evaluate, and log a candidate model."""
         response = requests.post(
@@ -107,5 +107,5 @@ with DAG(
         }
 
     etl_out = extract_transform_load_data(use_open_meteo=False)
-    train_out = train_and_evaluate_model(etl_out, n_estimators=100, max_depth=12)
+    train_out = train_and_evaluate_model(etl_out, n_estimators=300, max_depth=5)
     determine_production_model(train_out)

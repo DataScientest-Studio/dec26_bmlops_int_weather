@@ -8,6 +8,7 @@ from src.config import PATH_DIR_CSV, PATH_DIR_DB, NAME_DB
 
 def load_csv_in_db(csv_file):
     df = pd.read_csv(PATH_DIR_CSV / csv_file)
+    df.columns = [c.lower() for c in df.columns]
 
     PATH_DIR_DB.mkdir(parents=True, exist_ok=True)
 

@@ -22,3 +22,5 @@ evidently>=0.4.30
 prometheus-client>=0.20.0
 streamlit>=1.36.0
 python-multipart
+xgboost
+requests

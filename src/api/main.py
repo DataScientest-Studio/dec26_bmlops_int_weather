@@ -1,3 +1,4 @@
+import logging
 from typing import Any, Dict, List, Optional, Union
 
 import pandas as pd
@@ -21,6 +22,8 @@ from src.models.train_model import (
     train_model,
     register_and_maybe_promote_champion,
 )
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Rain in Australia MLOps API",
@@ -71,8 +74,8 @@ def normalize_weather_df(df: pd.DataFrame) -> pd.DataFrame:
     return normalized
 
 class TrainingRequest(BaseModel):
-    n_estimators: int = Field(default=100, ge=10, le=1000, description="Number of trees in RandomForest")
-    max_depth: Optional[int] = Field(default=12, ge=2, le=100, description="Maximum tree depth (None for unlimited)")
+    n_estimators: int = Field(default=300, ge=10, le=1000, description="Number of boosting rounds")
+    max_depth: Optional[int] = Field(default=5, ge=2, le=100, description="Maximum tree depth (None for unlimited)")
 
 
 class WeatherObservation(BaseModel):
