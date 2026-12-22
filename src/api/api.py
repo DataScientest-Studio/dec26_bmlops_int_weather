@@ -1,13 +1,14 @@
 """Train & Predict weather API"""
 
 import pandas as pd
-from fastapi import FastAPI, File, Form, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from src.data.make_dataset import append_data
 from src.features.build_features import load_db, preprocess_data
-from src.models.predict_model import grab_latest_model, load_model, predict_weather, probability_weather
+from src.models.predict_model import load_champion, predict_weather, probability_weather
 from src.models.train_model import training_pipeline, train, make_train_test_split, train_model, save_model
+from src.models.model_selection import get_champion
 
 
 api = FastAPI(
@@ -49,6 +50,7 @@ class WeatherPrediction(BaseModel):
     RainTomorrow: bool
     Probability: float
 
+
 @api.post('/predict', summary="Predict if it is raining tomorrow", tags=["Prediction"], response_model=WeatherPrediction)
 def predict(features: WeatherFeatures):
     # Convert to dataframe
@@ -57,9 +59,13 @@ def predict(features: WeatherFeatures):
     # Preprocess data
     features_df_pp = preprocess_data(features_df)
 
-    # Load trained model and call predict and probability functions
-    latest_model_path = grab_latest_model()
-    model = load_model(latest_model_path)
+    if get_champion() is None:
+        raise HTTPException(
+            status_code=503,
+            detail="No champion model available."
+        )
+
+    model = load_champion()
 
     # Align features with training data
     features_df_pp = features_df_pp.reindex(
@@ -79,6 +85,7 @@ def predict(features: WeatherFeatures):
         RainTomorrow=bool(y_pred[0]),
         Probability=float(y_prob[0])
     )
+
 
 @api.post('/training', summary="Train a new prediction model based on new and historical data", tags=["Training"])
 def training(file: UploadFile = File(...),

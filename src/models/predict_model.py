@@ -14,7 +14,7 @@ from sklearn.metrics import (
     log_loss
 )
 
-from src.config import PATH_MODEL_DIR, EXPERIMENT_NAME
+from src.config import PATH_MODEL_DIR, EXPERIMENT_NAME, MLFLOW_TRACKING_URI, MODEL_NAME
 
 
 def evaluate_with_mlflow(model_uri, X_val, y_val):
@@ -40,6 +40,7 @@ def evaluate_with_mlflow(model_uri, X_val, y_val):
     metrics = result.metrics
     return metrics
 
+
 def get_latest_mlflow_model_uri():
     try:
         # Search for the latest run in the experiment
@@ -62,34 +63,33 @@ def get_latest_mlflow_model_uri():
         pass
     return None
 
+
 def grab_latest_model():
     latest_model_path = max(PATH_MODEL_DIR.glob("model_*.pkl"), default=None)
     return latest_model_path
 
+
+def load_champion():
+    """Load the current champion model from the MLflow Model Registry."""
+    mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+
+    champion_uri = f"models:/{MODEL_NAME}@champion"
+
+    return mlflow.xgboost.load_model(champion_uri)
+
+
 def load_model(model_path: Path):
     return joblib.load(model_path)
+
 
 def predict_weather(model, X):
     y_pred = model.predict(X)
     return y_pred
 
+
 def probability_weather(model, X):
     y_prob = model.predict_proba(X)[:, 1]
     return y_prob
-
-def evaluate_model(model, X_val, y_val):
-    y_pred = predict_weather(model, X_val)
-    y_prob = probability_weather(model, X_val)
-    metrics = {
-        "accuracy": accuracy_score(y_val, y_pred),
-        "precision": precision_score(y_val, y_pred),
-        "recall": recall_score(y_val, y_pred),
-        "f1": f1_score(y_val, y_pred),
-        "roc_auc": roc_auc_score(y_val, y_prob),
-        "average_precision": average_precision_score(y_val, y_prob),
-        "log_loss": log_loss(y_val, y_prob)
-    }
-    return metrics
 
 
 if __name__ == "__main__":
