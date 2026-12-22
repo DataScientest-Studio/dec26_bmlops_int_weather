@@ -17,7 +17,7 @@ from sklearn.metrics import (
 from src.config import PATH_MODEL_DIR, EXPERIMENT_NAME
 
 
-def evaluate(model_uri, X_val, y_val):
+def evaluate_with_mlflow(model_uri, X_val, y_val):
     # Configure MLflow
     mlflow.set_tracking_uri("http://127.0.0.1:5000")
     mlflow.set_experiment(EXPERIMENT_NAME)
@@ -69,12 +69,12 @@ def grab_latest_model():
 def load_model(model_path: Path):
     return joblib.load(model_path)
 
-def predict_weather(model, X_val):
-    y_pred = model.predict(X_val)
+def predict_weather(model, X):
+    y_pred = model.predict(X)
     return y_pred
 
-def probability_weather(model, X_val):
-    y_prob = model.predict_proba(X_val)[:, 1]
+def probability_weather(model, X):
+    y_prob = model.predict_proba(X)[:, 1]
     return y_prob
 
 def evaluate_model(model, X_val, y_val):
@@ -109,4 +109,4 @@ if __name__ == "__main__":
     # run_id = "b9fc446052de4ad4b2b367f6e96c052a"
     # model_uri = f"runs:/{run_id}/model"
 
-    metrics = evaluate(model_uri, X_val, y_val)
+    metrics = evaluate_with_mlflow(model_uri, X_val, y_val)

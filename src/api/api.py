@@ -84,7 +84,8 @@ def predict(features: WeatherFeatures):
 def training(file: UploadFile = File(...),
     n_estimators: int | None = Form(None, ge=1),
     max_depth: int | None = Form(None, ge=1),
-    learning_rate: float | None = Form(None, gt=0, le=1)
+    learning_rate: float | None = Form(None, gt=0, le=1),
+    train_val_ratio: float | None = Form(None, gt=0, lt=1)
 ):
     # Collect hyperparameters and remove None values
     hyperparams = {
@@ -105,6 +106,6 @@ def training(file: UploadFile = File(...),
 
     # MLFlow with champion-challenger
     df = load_db()
-    results_dict = training_pipeline(df, hyperparams)
+    results_dict = training_pipeline(df, train_val_ratio, hyperparams)
 
     return results_dict

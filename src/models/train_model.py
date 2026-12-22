@@ -7,18 +7,18 @@ import mlflow
 import pandas as pd
 from xgboost import XGBClassifier
 
-from src.config import PATH_MODEL_DIR, EXPERIMENT_NAME, XGBOOST_PARAMS_DEFAULT, MLFLOW_TRACKING_URI, MODEL_NAME
+from src.config import PATH_MODEL_DIR, EXPERIMENT_NAME, XGBOOST_PARAMS_DEFAULT, TRAIN_VAL_RATIO_DEFAULT, MLFLOW_TRACKING_URI, MODEL_NAME
 from src.features.build_features import load_db, preprocess_data
 from src.models.model_selection import set_challenger, get_champion, compare_models, promote_challenger, remove_challenger_alias
 
 
-def training_pipeline(df, hyperparams=None):
+def training_pipeline(df, train_val_ratio=None, hyperparams=None):
     """Makes a chronological split.
     Starts a training of a model with given (optional) hyperparams and logs with MLflow.
     Makes the test the new challenger vs. the champion and promotes the challenger to champion if is better.
     """
     # Prepare training and validation data
-    X_train, y_train, X_val, y_val = make_train_val_split(df)
+    X_train, y_train, X_val, y_val = make_train_val_split(df, train_val_ratio)
 
     # Train and register new model
     run_id = train_with_mlflow(X_train, y_train, hyperparams)
@@ -78,8 +78,32 @@ def train_with_mlflow(X_train, y_train, hyperparams=None):
     return run_id
 
 
-def make_train_val_split(df, train_ratio=0.8):
+def train_model(X_train, y_train, hyperparams=None):
+    # Merge default and custom hyperparameters
+    hyperparams = XGBOOST_PARAMS_DEFAULT | (hyperparams or {})
+
+    model = XGBClassifier(**hyperparams)
+    model.fit(X_train, y_train)
+    return model
+
+
+def save_model(model):
+    PATH_MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    model_path = PATH_MODEL_DIR / f"model_{timestamp}.pkl"
+    joblib.dump(model, model_path)
+    return model_path
+
+
+def make_train_val_split(df, train_val_ratio=None):
     """Preprocesses the data and makes a chronological split."""
+    # train_val_ratio
+    if train_val_ratio is None:
+        train_val_ratio = TRAIN_VAL_RATIO_DEFAULT
+    if not 0 < train_val_ratio < 1:
+        raise ValueError("train_val_ratio must be between 0 and 1.")
+
+    # Preprocess data
     df_pp = preprocess_data(df.copy())
 
     # Remove missing targets
@@ -90,37 +114,22 @@ def make_train_val_split(df, train_ratio=0.8):
     df_pp = df_pp.sort_values("Date")
 
     # Determine split date
-    split_idx = int(len(df_pp) * train_ratio)
+    split_idx = int(len(df_pp) * train_val_ratio)
     split_date = df_pp.iloc[split_idx]["Date"]
 
     # Chronological split without overlapping dates
     # Exclude one day to account for the RainTomorrow forecast horizon
     train = df_pp[df_pp["Date"] < split_date - pd.Timedelta(days=1)]
-    test = df_pp[df_pp["Date"] >= split_date]
+    val = df_pp[df_pp["Date"] >= split_date]
 
     # Separate features and target
     X_train = train.drop(columns=["RainTomorrow", "Date"])
     y_train = train["RainTomorrow"]
 
-    X_val = test.drop(columns=["RainTomorrow", "Date"])
-    y_val = test["RainTomorrow"]
+    X_val = val.drop(columns=["RainTomorrow", "Date"])
+    y_val = val["RainTomorrow"]
 
     return X_train, y_train, X_val, y_val
-
-
-def train_model(X_train, y_train, hyperparams=None):
-    # Merge default and custom hyperparameters
-    hyperparams = XGBOOST_PARAMS_DEFAULT | (hyperparams or {})
-    model = XGBClassifier(**hyperparams)
-    model.fit(X_train, y_train)
-    return model
-
-def save_model(model):
-    PATH_MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
-    model_path = PATH_MODEL_DIR / f"model_{timestamp}.pkl"
-    joblib.dump(model, model_path)
-    return model_path
 
 
 if __name__ == "__main__":

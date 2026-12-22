@@ -3,7 +3,7 @@
 from mlflow import MlflowClient
 
 from src.config import MODEL_NAME, MLFLOW_TRACKING_URI, MODEL_SELECTION_METRIC
-from src.models.predict_model import evaluate
+from src.models.predict_model import evaluate_with_mlflow
 
 
 def get_model_version(run_id):
@@ -55,7 +55,7 @@ def compare_models(challenger_version, X_val, y_val):
     """Compares challenger and champion on same dataset. Regardless if champion was evaluated before on other data."""
     # Evaluate challenger
     challenger_uri = f"models:/{MODEL_NAME}/{challenger_version}"
-    challenger_metrics = evaluate(challenger_uri, X_val, y_val)
+    challenger_metrics = evaluate_with_mlflow(challenger_uri, X_val, y_val)
     challenger_score = challenger_metrics[MODEL_SELECTION_METRIC]
 
     # Check if champion exists
@@ -67,7 +67,7 @@ def compare_models(challenger_version, X_val, y_val):
 
     # Evaluate champion
     champion_uri = f"models:/{MODEL_NAME}/{champion_version}"
-    champion_metrics = evaluate(champion_uri, X_val, y_val)
+    champion_metrics = evaluate_with_mlflow(champion_uri, X_val, y_val)
     champion_score = champion_metrics[MODEL_SELECTION_METRIC]
 
     # Compare performance

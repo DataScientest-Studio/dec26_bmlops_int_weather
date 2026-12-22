@@ -18,6 +18,7 @@ XGBOOST_PARAMS_DEFAULT = {
     "random_state": 42,
     "n_jobs": -1
 }
+TRAIN_VAL_RATIO_DEFAULT = 0.8
 
 # MLFlow
 MLFLOW_TRACKING_URI = "http://127.0.0.1:5000"
