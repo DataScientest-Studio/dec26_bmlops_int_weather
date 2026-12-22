@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from src.data.make_dataset import append_data
 from src.features.build_features import load_db, preprocess_data
 from src.models.predict_model import load_champion, predict_weather, probability_weather
-from src.models.train_model import training_pipeline, train, make_train_test_split, train_model, save_model
+from src.models.train_model import training_pipeline
 from src.models.model_selection import get_champion
 
 
@@ -51,8 +51,26 @@ class WeatherPrediction(BaseModel):
     Probability: float
 
 
-@api.post('/predict', summary="Predict if it is raining tomorrow", tags=["Prediction"], response_model=WeatherPrediction)
+@api.post('/predict', summary="Predict if it is raining tomorrow", tags=["Prediction"], response_model=WeatherPrediction, responses={
+        503: {"description": "No champion model available"}
+    })
 def predict(features: WeatherFeatures):
+    """Predict whether it will rain tomorrow at a given location in Australia.
+
+    The prediction is generated using the current **champion model**
+    from the MLflow Model Registry.
+
+    Provide the weather observations for the reference date.
+    Missing meteorological measurements can be submitted as `null`.
+
+    **Response**
+
+    - `RainTomorrow`: Predicted occurrence of rainfall on the following day.
+    - `Probability`: Estimated probability of rainfall between 0 and 1.
+
+    Rainfall is defined as at least 1 mm of precipitation.
+    """
+
     # Convert to dataframe
     features_df = pd.DataFrame([features.model_dump()])
 
@@ -94,6 +112,37 @@ def training(file: UploadFile = File(...),
     learning_rate: float | None = Form(None, gt=0, le=1),
     train_val_ratio: float | None = Form(None, gt=0, lt=1)
 ):
+    """Train a new model using historical and newly uploaded weather data.
+
+    Upload a CSV file following the WeatherAUS dataset structure.
+    New observations are added to the database. Duplicate observations
+    are identified by their combination of date and location.
+
+    **Training process**
+
+    1. Store new weather observations.
+    2. Perform a chronological training and validation split.
+    3. Train and register a new XGBoost model in MLflow.
+    4. Evaluate the challenger and the current champion on the same
+       validation dataset.
+    5. Promote the challenger if it achieves a higher F1-score.
+
+    If no champion exists, the first successfully evaluated model
+    becomes the champion.
+
+    **Optional parameters**
+
+    Unspecified hyperparameters and split ratios are replaced with
+    the configured default values.
+
+    **Response**
+
+    - `run_id`: MLflow training run identifier.
+    - `challenger_version`: Version of the newly trained model.
+    - `champion_version`: Champion version after model selection.
+    - `promoted`: Whether the challenger became the new champion.
+    """
+    
     # Collect hyperparameters and remove None values
     hyperparams = {
         "n_estimators": n_estimators,
