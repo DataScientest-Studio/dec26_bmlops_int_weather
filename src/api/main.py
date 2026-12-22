@@ -6,14 +6,9 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from src.data.make_dataset import append_data
-from src.features.build_features import preprocess_data
 from src.models.predict_model import (
-    grab_latest_model,
     load_champion_or_local_model,
-    load_model,
     predict_rain,
-    predict_weather,
-    probability_weather,
 )
 from src.models.train_model import (
     make_train_test_split,
@@ -107,36 +102,6 @@ class PredictRequest(BaseModel):
     return_probabilities: bool = True
 
 
-class WeatherFeaturesLegacy(BaseModel):
-    Date: str
-    Location: str
-    MinTemp: Optional[float] = None
-    MaxTemp: Optional[float] = None
-    Rainfall: Optional[float] = None
-    Evaporation: Optional[float] = None
-    Sunshine: Optional[float] = None
-    WindGustDir: Optional[str] = None
-    WindGustSpeed: Optional[float] = None
-    WindDir9am: Optional[str] = None
-    WindDir3pm: Optional[str] = None
-    WindSpeed9am: Optional[float] = None
-    WindSpeed3pm: Optional[float] = None
-    Humidity9am: Optional[float] = None
-    Humidity3pm: Optional[float] = None
-    Pressure9am: Optional[float] = None
-    Pressure3pm: Optional[float] = None
-    Cloud9am: Optional[float] = None
-    Cloud3pm: Optional[float] = None
-    Temp9am: Optional[float] = None
-    Temp3pm: Optional[float] = None
-    RainToday: Optional[str] = None
-
-
-class WeatherPredictionLegacy(BaseModel):
-    RainTomorrow: bool
-    Probability: float
-
-
 @app.get("/", tags=["Health"])
 def root() -> Dict[str, str]:
     return {"message": "WeatherAUS Rain Prediction API is running", "docs": "/docs"}
@@ -207,26 +172,6 @@ def predict(payload: PredictRequest) -> Dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Prediction failed: {exc}")
 
-
-@app.post(
-    "/predict/legacy",
-    summary="Predict using legacy PascalCase schema and latest local model",
-    tags=["Prediction"],
-    response_model=WeatherPredictionLegacy,
-)
-def predict_legacy(features: WeatherFeaturesLegacy) -> WeatherPredictionLegacy:
-    try:
-        features_df = pd.DataFrame([features.model_dump()])
-        features_df_pp = preprocess_data(features_df)
-        latest_model_path = grab_latest_model()
-        model = load_model(latest_model_path)
-
-        features_df_pp = features_df_pp.reindex(columns=model.feature_names_in_, fill_value=0).astype(float)
-        y_pred = predict_weather(model, features_df_pp)
-        y_prob = probability_weather(model, features_df_pp)
-        return WeatherPredictionLegacy(RainTomorrow=bool(y_pred[0]), Probability=float(y_prob[0]))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Legacy prediction failed: {exc}")
 
 @app.post("/model/reload", tags=["Model"])
 def reload_model() -> Dict[str, Any]:
