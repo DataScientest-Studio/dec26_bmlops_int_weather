@@ -13,6 +13,17 @@ from mlflow.tracking import MlflowClient
 from sklearn.metrics import accuracy_score, roc_auc_score
 from src.config import PATH_MODEL_DIR, PROJECT_ROOT
 
+def _score(model, X, y) -> Dict[str, float]:
+    """Metrics of one model on one test set (columns aligned to what the model was trained on)."""
+    cols = getattr(model, "feature_names_in_", None)
+    if cols is not None:
+        X = X.reindex(columns=list(cols), fill_value=0)
+    metrics = {"accuracy": float(accuracy_score(y, model.predict(X)))}
+    if hasattr(model, "predict_proba"):
+        metrics["roc_auc"] = float(roc_auc_score(y, model.predict_proba(X)[:, 1]))
+    return metrics
+
+
 def register_and_maybe_promote_champion(
     model,
     X_test=None,
@@ -22,33 +33,45 @@ def register_and_maybe_promote_champion(
     min_delta: float = 0.0,
     force_promote: bool = False,
 ) -> dict:
+    """Log the candidate, score it AND the current champion on the same test set,
+    and move the @champion alias only if the candidate wins by at least min_delta."""
     model_name = os.getenv("MLFLOW_MODEL_NAME", "weather_aus_rain_classifier")
     tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
-    if not model_name:
-        return {"mlflow_registered": False, "reason": "MLFLOW_MODEL_NAME not set"}
-
-    if tracking_uri:
-        mlflow.set_tracking_uri(tracking_uri)
-
+    mlflow.set_tracking_uri(tracking_uri)
     client = MlflowClient()
     alias = os.getenv("MLFLOW_MODEL_ALIAS", "champion")
 
-    candidate_score = None
     experiment = "weather_aus_rain"
     if mlflow.get_experiment_by_name(experiment) is None:
         mlflow.create_experiment(experiment, artifact_location=(PROJECT_ROOT / "mlruns").as_uri())
     mlflow.set_experiment(experiment)
+
+    has_test = X_test is not None and y_test is not None and len(X_test) > 0
+
+    # 1) Current champion, scored on the SAME test set as the candidate
+    champion_score = None
+    champion_version = None
+    champion_note = None
+    try:
+        champ_mv = client.get_model_version_by_alias(model_name, alias)
+        champion_version = str(champ_mv.version)
+        if has_test:
+            champ_model = mlflow.sklearn.load_model(f"models:/{model_name}@{alias}")
+            champion_score = _score(champ_model, X_test, y_test).get(metric_name)
+    except Exception as exc:
+        champ_mv = None if champion_version is None else champ_mv
+        champion_note = f"{type(exc).__name__}: {str(exc)[:120]}"
+
+    # 2) Candidate
     with mlflow.start_run() as run:
-        if X_test is not None and y_test is not None and len(X_test) > 0:
-            preds = model.predict(X_test)
-            acc = float(accuracy_score(y_test, preds))
-            mlflow.log_metric("accuracy", acc)
-            candidate_score = acc
-            if hasattr(model, "predict_proba"):
-                probs = model.predict_proba(X_test)[:, 1]
-                auc = float(roc_auc_score(y_test, probs))
-                mlflow.log_metric("roc_auc", auc)
-                candidate_score = auc
+        candidate_metrics = _score(model, X_test, y_test) if has_test else {}
+        for k, v in candidate_metrics.items():
+            mlflow.log_metric(k, v)
+        candidate_score = candidate_metrics.get(metric_name)
+        if has_test:
+            mlflow.log_metric("test_rows", len(X_test))
+        if champion_score is not None:
+            mlflow.log_metric("champion_score_same_test", champion_score)
 
         mlflow.sklearn.log_model(
             sk_model=model,
@@ -56,28 +79,25 @@ def register_and_maybe_promote_champion(
             serialization_format="cloudpickle",
             registered_model_name=model_name,
         )
-
         versions = client.search_model_versions(f"name='{model_name}'")
-        latest_version = max(versions, key=lambda v: int(v.version))
-        version_str = str(latest_version.version)
+        version_str = str(max(int(v.version) for v in versions))
 
-        promoted = False
-        champion_score = None
-
-        try:
-            champ_mv = client.get_model_version_by_alias(model_name, alias)
-            champ_run = client.get_run(champ_mv.run_id)
-            champion_score = champ_run.data.metrics.get(metric_name)
-        except Exception:
-            champ_mv = None
-
-        if force_promote or champ_mv is None or candidate_score is None or champion_score is None:
-            promoted = True
-        elif candidate_score >= float(champion_score) + min_delta:
-            promoted = True
+        # 3) Decision
+        if force_promote:
+            promoted, reason = True, "forced"
+        elif champion_version is None:
+            promoted, reason = True, "no champion yet"
+        elif candidate_score is None or champion_score is None:
+            promoted, reason = True, f"champion could not be scored ({champion_note})"
+        elif candidate_score >= champion_score + min_delta:
+            promoted, reason = True, f"{metric_name} {candidate_score:.4f} >= {champion_score:.4f} + {min_delta}"
+        else:
+            promoted, reason = False, f"{metric_name} {candidate_score:.4f} < {champion_score:.4f} + {min_delta}"
 
         if promoted:
             client.set_registered_model_alias(model_name, alias, version_str)
+        mlflow.set_tags({"promoted": str(promoted), "promotion_reason": reason,
+                         "compared_to_version": str(champion_version)})
 
         return {
             "mlflow_registered": True,
@@ -86,11 +106,15 @@ def register_and_maybe_promote_champion(
             "version": version_str,
             "alias": alias,
             "promoted": promoted,
+            "reason": reason,
+            "metric": metric_name,
             "candidate_metric": candidate_score,
-            "champion_metric_before": champion_score,
+            "champion_metric_same_test": champion_score,
+            "champion_version": champion_version,
+            "test_rows": len(X_test) if has_test else 0,
         }
 
-    
+
 def run_training(
     n_estimators: int = 100,
     max_depth: Optional[int] = 12,
