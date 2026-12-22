@@ -1,5 +1,4 @@
 import argparse
-import json
 import os
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -9,10 +8,12 @@ import pandas as pd
 import requests
 from sqlalchemy import bindparam, create_engine, inspect, text
 
-DB_URL = os.getenv("DATABASE_URL", "sqlite:///data/weather.db")
+from src.config import NAME_DB, PATH_DIR_CSV, PATH_DIR_DB
+
+# Same absolute database file the API and training read (independent of the working directory)
+DB_URL = os.getenv("DATABASE_URL", f"sqlite:///{(PATH_DIR_DB / (NAME_DB + '.db')).as_posix()}")
 TABLE_NAME = "weather_data"
-BATCH_DIR = Path("data/daily_batches")
-STATE_FILE = Path("data/daily_batches/.simulation_state.json")
+SIMULATION_SOURCE_CSV = Path(os.getenv("SIMULATION_SOURCE_CSV", str(PATH_DIR_CSV / "weatherAUS.csv")))
 
 # Sample Australian station coordinates for optional Open-Meteo live/recent batch pulls
 AU_STATIONS: Dict[str, tuple] = {
@@ -31,46 +32,6 @@ def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
     if "date" in out.columns:
         out["date"] = pd.to_datetime(out["date"]).dt.strftime("%Y-%m-%d")
     return out
-
-
-def split_csv_into_daily_batches(
-    csv_path: str = "data/raw/weatherAUS.csv",
-    output_dir: str = str(BATCH_DIR),
-    max_days: Optional[int] = None,
-) -> List[Path]:
-    """Split historical weather CSV into per-day CSV files sorted chronologically."""
-    out_path = Path(output_dir)
-    out_path.mkdir(parents=True, exist_ok=True)
-
-    df = pd.read_csv(csv_path)
-    df = _normalize_columns(df)
-    if "date" not in df.columns:
-        raise ValueError("Expected a 'date' column in the input CSV.")
-
-    df = df.sort_values("date")
-    unique_days = sorted(df["date"].dropna().unique())
-    if max_days is not None:
-        unique_days = unique_days[:max_days]
-
-    created_files: List[Path] = []
-    for day_str in unique_days:
-        day_df = df[df["date"] == day_str]
-        file_path = out_path / f"weather_{day_str}.csv"
-        day_df.to_csv(file_path, index=False)
-        created_files.append(file_path)
-
-    return created_files
-
-
-def _load_state(state_file: Path = STATE_FILE) -> Dict[str, List[str]]:
-    if state_file.exists():
-        return json.loads(state_file.read_text(encoding="utf-8"))
-    return {"ingested_files": []}
-
-
-def _save_state(state: Dict[str, List[str]], state_file: Path = STATE_FILE) -> None:
-    state_file.parent.mkdir(parents=True, exist_ok=True)
-    state_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
 
 
 def _filter_existing_rows(df: pd.DataFrame, engine, table_name: str = TABLE_NAME) -> pd.DataFrame:
@@ -113,35 +74,53 @@ def ingest_batch_df(batch_df: pd.DataFrame, db_url: str = DB_URL, table_name: st
     return len(df)
 
 
+def get_last_date(db_url: str = DB_URL, table_name: str = TABLE_NAME) -> Optional[str]:
+    """Latest observation date (YYYY-MM-DD) currently stored, or None if the table is empty/missing."""
+    engine = create_engine(db_url)
+    if not inspect(engine).has_table(table_name):
+        return None
+    with engine.connect() as conn:
+        value = conn.execute(text(f"SELECT MAX(date) FROM {table_name}")).scalar()
+    return None if value is None else str(value)[:10]
+
+
 def simulate_next_day_batch(
-    batch_dir: str = str(BATCH_DIR),
+    source_csv: Optional[str] = None,
     db_url: str = DB_URL,
-    state_file: str = str(STATE_FILE),
+    days: int = 1,
 ) -> Dict[str, object]:
-    """Ingest the next uningested daily CSV file to simulate a new day arriving."""
-    files = sorted(Path(batch_dir).glob("weather_*.csv"))
-    if not files:
-        raise FileNotFoundError(f"No daily batch files found in '{batch_dir}'. Run split first.")
+    """Simulate new days arriving: ingest the next `days` calendar days AFTER the latest date in the DB.
 
-    state_path = Path(state_file)
-    state = _load_state(state_path)
-    seen = set(state.get("ingested_files", []))
+    The position is read from the database itself (no state file), so it is stateless and
+    safe to re-run: every call continues where the data stops.
+    """
+    source = Path(source_csv) if source_csv else SIMULATION_SOURCE_CSV
+    if not source.exists():
+        raise FileNotFoundError(f"Simulation source CSV not found: '{source}'.")
 
-    next_file = next((f for f in files if f.name not in seen), None)
-    if next_file is None:
-        return {"status": "complete", "message": "All daily batch files have already been simulated."}
+    last_date = get_last_date(db_url)
+    if last_date is None:
+        raise RuntimeError("No data in the database yet. Load the initial data first (python -m src.data.make_dataset).")
 
-    batch_df = pd.read_csv(next_file)
+    df = _normalize_columns(pd.read_csv(source))
+    future_days = sorted(d for d in df["date"].dropna().unique() if d > last_date)
+    if not future_days:
+        return {"status": "complete", "last_date": last_date, "message": "No later dates left in the source CSV."}
+
+    chosen = future_days[: max(1, days)]
+    # Also re-offer the last stored date: the initial load can end in the middle of a day,
+    # and rows already stored are skipped by the (date, location) duplicate filter.
+    batch_df = df[df["date"].isin(chosen + [last_date])]
     inserted_rows = ingest_batch_df(batch_df, db_url=db_url)
-
-    state["ingested_files"].append(next_file.name)
-    _save_state(state, state_path)
 
     return {
         "status": "ingested",
-        "batch_file": next_file.name,
+        "dates": chosen,
+        "previous_last_date": last_date,
+        "new_last_date": chosen[-1],
         "rows_in_batch": len(batch_df),
         "rows_inserted": inserted_rows,
+        "days_remaining": len(future_days) - len(chosen),
     }
 
 
@@ -190,16 +169,12 @@ def fetch_open_meteo_recent_batch(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Daily batch simulation utilities for weather dataset.")
+    parser = argparse.ArgumentParser(description="Daily data simulation utilities for the weather dataset.")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    split_p = subparsers.add_parser("split", help="Split raw CSV into daily batch CSV files.")
-    split_p.add_argument("--csv-path", default="data/raw/weatherAUS.csv")
-    split_p.add_argument("--output-dir", default=str(BATCH_DIR))
-    split_p.add_argument("--max-days", type=int, default=30)
-
-    step_p = subparsers.add_parser("step", help="Simulate the next day batch arriving into the DB.")
-    step_p.add_argument("--batch-dir", default=str(BATCH_DIR))
+    step_p = subparsers.add_parser("step", help="Simulate the next day(s) arriving into the DB.")
+    step_p.add_argument("--source-csv", default=str(SIMULATION_SOURCE_CSV))
+    step_p.add_argument("--days", type=int, default=1, help="How many days to ingest (catch-up).")
     step_p.add_argument("--db-url", default=DB_URL)
 
     live_p = subparsers.add_parser("fetch-recent", help="Fetch a recent day from Open-Meteo and ingest it.")
@@ -207,12 +182,8 @@ def main() -> None:
     live_p.add_argument("--db-url", default=DB_URL)
 
     args = parser.parse_args()
-    if args.command == "split":
-        files = split_csv_into_daily_batches(args.csv_path, args.output_dir, args.max_days)
-        print(f"Created {len(files)} daily batch files in '{args.output_dir}'.")
-    elif args.command == "step":
-        result = simulate_next_day_batch(args.batch_dir, args.db_url)
-        print(result)
+    if args.command == "step":
+        print(simulate_next_day_batch(args.source_csv, args.db_url, args.days))
     elif args.command == "fetch-recent":
         df = fetch_open_meteo_recent_batch(days_ago=args.days_ago)
         inserted = ingest_batch_df(df, db_url=args.db_url)
