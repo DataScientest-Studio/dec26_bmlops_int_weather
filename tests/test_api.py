@@ -156,3 +156,12 @@ def test_daily_sequence_ingest_score_match_summary(client, full_df, tmp_path, mo
     summary = client.get("/monitoring/prediction-log/summary").json()
     assert summary["matched"] > before and summary["metrics"]["n"] == summary["matched"]
     assert 0.0 <= summary["metrics"]["accuracy"] <= 1.0
+
+
+def test_segments_endpoint(client):
+    r = client.get("/monitoring/prediction-log/segments")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["by"] == "region" and "segments" in body
+    assert client.get("/monitoring/prediction-log/segments?by=location").status_code == 200
+    assert client.get("/monitoring/prediction-log/segments?by=planet").status_code == 422

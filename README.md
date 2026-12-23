@@ -91,7 +91,7 @@ Missing features are allowed (treated as missing values); unknown keys are ignor
 pytest -q
 ```
 
-31 tests cover the daily simulation (continues after the last date, no duplicates, completes), the chronological
+37 tests cover the daily simulation (continues after the last date, no duplicates, completes), the chronological
 split, champion promotion (first model, weaker model rejected, champion re-scored on the candidate's test set,
 `min_delta`) and the API (train, predict, upload, ingest). Tests run in a temporary folder and never touch your
 database or `mlflow.db`. GitHub Actions (`.github/workflows/python-app.yml`) runs flake8 and pytest on `master` and
@@ -144,8 +144,18 @@ Environment variables: `WEATHER_DATA_DIR`, `WEATHER_MODEL_DIR`, `MLFLOW_TRACKING
 | `POST /monitoring/score-new-rows` | predict newly ingested rows with the champion and log them |
 | `POST /monitoring/match-outcomes` | attach actual outcomes to logged predictions |
 | `GET /monitoring/prediction-log/summary` | production accuracy, Brier score, ROC-AUC, overall and by model version |
+| `GET /monitoring/prediction-log/segments` | the same metrics per region (`?by=location` per station, `?since=YYYY-MM-DD`, `?min_n=30`) |
 
-_Next (Track A): per-region metrics, seasonal vs real degradation, retraining rule, latency._
+**Per-region monitoring** (`src/monitoring/segments.py`, groups in `src/monitoring/regions.py`): an acceptable
+overall score can hide a climate zone that has collapsed, so every region is evaluated on its own. The 49 stations
+are grouped into 9 regions (our own coarse grouping, editable, not an official classification). Per region: n,
+accuracy with a 95 % interval, ROC-AUC, Brier score and Brier skill (vs always predicting the region's own rain
+frequency). Status: `insufficient_data` (< `min_n` matched forecasts, default 30: no judgement), `attention`
+(Brier skill <= 0, or the accuracy interval lies entirely below the overall accuracy) or `ok`. The DAG report lists
+`regions_needing_attention`. These rules are a first version; separating real degradation from normal seasonal
+variation is the next step.
+
+_Next (Track A): seasonal vs real degradation, retraining rule, latency._
 
 ## Modeling (Track B)
 

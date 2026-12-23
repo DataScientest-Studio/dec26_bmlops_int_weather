@@ -128,7 +128,7 @@ def match_outcomes(db_url: str = DB_URL) -> Dict[str, int]:
     return {"newly_matched": int(matched), "still_pending": int(pending)}
 
 
-def _metrics(df: pd.DataFrame) -> Dict[str, Any]:
+def metrics_for(df: pd.DataFrame) -> Dict[str, Any]:
     y = df["actual"].astype(int)
     out: Dict[str, Any] = {
         "n": int(len(df)),
@@ -156,9 +156,9 @@ def summary(db_url: str = DB_URL, forecasts_only: bool = True) -> Dict[str, Any]
         "matched": int(len(matched)),
         "pending": int((df["actual"].isna() & df["obs_date"].notna()).sum()),
         "without_date": int(df["obs_date"].isna().sum()),
-        "metrics": _metrics(matched) if len(matched) else None,
+        "metrics": metrics_for(matched) if len(matched) else None,
         "by_model_version": {},
     }
     for version, part in matched.groupby(matched["model_version"].fillna("local")):
-        result["by_model_version"][str(version)] = _metrics(part)
+        result["by_model_version"][str(version)] = metrics_for(part)
     return result

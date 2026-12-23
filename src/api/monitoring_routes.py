@@ -1,5 +1,5 @@
 """Monitoring endpoints (Track A). Add new /monitoring/* routes here, not in main.py."""
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, inspect, text
 from src.data import daily_batches
 from src.monitoring import prediction_log
 from src.monitoring.scoring import score_new_rows
+from src.monitoring.segments import segment_report
 
 router = APIRouter(prefix="/monitoring", tags=["Monitoring"])
 
@@ -49,3 +50,13 @@ def match() -> Dict[str, int]:
 @router.get("/prediction-log/summary", summary="Production metrics from matched predictions")
 def log_summary(include_backfill: bool = False) -> Dict[str, Any]:
     return prediction_log.summary(forecasts_only=not include_backfill)
+
+
+@router.get("/prediction-log/segments", summary="Production metrics per region (or per location)")
+def log_segments(
+    by: Literal["region", "location"] = "region",
+    since: Optional[str] = None,
+    min_n: int = 30,
+    include_backfill: bool = False,
+) -> Dict[str, Any]:
+    return segment_report(by=by, since=since, min_n=min_n, forecasts_only=not include_backfill)
