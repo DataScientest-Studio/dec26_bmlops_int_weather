@@ -4,6 +4,7 @@ from pathlib import Path
 
 import joblib
 import os
+from datetime import datetime, timezone
 import threading
 from typing import Any, Dict, List, Optional, Tuple, Union
 import mlflow
@@ -150,7 +151,7 @@ def predict_rain(
         }
         df_for_prep = raw_df.rename(columns=rename_map).copy()
         if "Date" not in df_for_prep.columns:
-            df_for_prep["Date"] = "2026-12-19"
+            df_for_prep["Date"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         for col in ("Location", "WindGustDir", "WindDir9am", "WindDir3pm"):
             if col not in df_for_prep.columns:
                 df_for_prep[col] = None
@@ -158,7 +159,9 @@ def predict_rain(
         feature_names = getattr(sklearn_model, "feature_names_in_", None)
         if feature_names is not None:
             features_df = features_df.reindex(columns=feature_names, fill_value=0)
-        features_df = features_df.apply(pd.to_numeric, errors="coerce").fillna(0)
+        # Keep NaN for missing measurements (as in training: XGBoost handles them natively).
+        # Missing one-hot columns were already filled with 0 by reindex above.
+        features_df = features_df.apply(pd.to_numeric, errors="coerce")
 
     if hasattr(model, "predict_proba") and not hasattr(model, "unwrap_python_model"):
         preds = predict_weather(model, features_df)

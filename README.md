@@ -80,7 +80,7 @@ Set `INGEST_SOURCE: open_meteo` in `docker-compose.yaml` to feed the pipeline wi
 | `POST /training/upload` | append a CSV of new observations, then train |
 | `POST /data/ingest` | `{"source": "simulation" \| "open_meteo", "days": 1}` |
 | `POST /model/reload` | reload the champion without restarting |
-| `GET /monitoring/data-status` | rows, first/last date and stations in the database |
+| `/monitoring/*` | data status, prediction log, outcome matching, production metrics (see Monitoring) |
 
 Example: `{"records": {"location": "Sydney", "humidity3pm": 85, "pressure3pm": 1002, "raintoday": "Yes"}}`.
 Missing features are allowed (treated as missing values); unknown keys are ignored.
@@ -91,7 +91,7 @@ Missing features are allowed (treated as missing values); unknown keys are ignor
 pytest -q
 ```
 
-21 tests cover the daily simulation (continues after the last date, no duplicates, completes), the chronological
+31 tests cover the daily simulation (continues after the last date, no duplicates, completes), the chronological
 split, champion promotion (first model, weaker model rejected, champion re-scored on the candidate's test set,
 `min_delta`) and the API (train, predict, upload, ingest). Tests run in a temporary folder and never touch your
 database or `mlflow.db`. GitHub Actions (`.github/workflows/python-app.yml`) runs flake8 and pytest on `master` and
@@ -125,8 +125,27 @@ Environment variables: `WEATHER_DATA_DIR`, `WEATHER_MODEL_DIR`, `MLFLOW_TRACKING
 
 ## Monitoring (Track A)
 
-_Work in progress: prediction log, outcome matching, per-region metrics, retraining rule. Available now:_
-`GET /monitoring/data-status` (rows, date range and number of stations in the database).
+**Prediction log and outcome matching** (`src/monitoring/prediction_log.py`, table `prediction_log` in `data/weather.db`):
+
+* Every `POST /predict/` is logged with the model version. Send `date` and `location` in the record so the outcome
+  can be matched later; without a date the prediction is logged but cannot be evaluated. Disable with
+  `PREDICTION_LOGGING=off`. A logging error never breaks a prediction.
+* `is_forecast = 1` means the prediction was made **before** the label for that date was in the database. Only
+  forecasts count in the default metrics; predictions for dates that were already labelled (demos, backfills) are
+  logged but excluded (`?include_backfill=true` shows them).
+* **Daily loop in the DAG:** ingest a day → the *current* champion predicts that day (`/monitoring/score-new-rows`)
+  → outcomes are matched (`/monitoring/match-outcomes`) → only then the model is retrained. So every logged
+  prediction comes from a model that had not seen that day.
+* `pending` in the summary = forecasts whose label is still unknown (the source has no `RainTomorrow` for some days).
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /monitoring/data-status` | rows, date range and stations in the database |
+| `POST /monitoring/score-new-rows` | predict newly ingested rows with the champion and log them |
+| `POST /monitoring/match-outcomes` | attach actual outcomes to logged predictions |
+| `GET /monitoring/prediction-log/summary` | production accuracy, Brier score, ROC-AUC, overall and by model version |
+
+_Next (Track A): per-region metrics, seasonal vs real degradation, retraining rule, latency._
 
 ## Modeling (Track B)
 

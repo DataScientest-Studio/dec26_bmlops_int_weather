@@ -1,4 +1,4 @@
-"""Daily pipeline: ingest new observations -> retrain -> report the champion decision.
+"""Daily pipeline: ingest -> score with the current champion and match outcomes -> retrain -> report.
 
 Airflow only orchestrates: every step is an HTTP call to the API container, which owns the
 database, the models and MLflow. This keeps the Airflow image minimal and avoids sharing files
@@ -47,19 +47,35 @@ with DAG(
         return response.json()
 
     @task
-    def train_and_evaluate_model(ingest_summary: Dict[str, Any], n_estimators: int = 300, max_depth: int = 5) -> Dict[str, Any]:
-        """Step 2: POST /training/ - train a challenger; the API compares it with the champion on the same test set."""
+    def score_and_match(ingest_summary: Dict[str, Any]) -> Dict[str, Any]:
+        """Step 2: the CURRENT champion predicts the day just ingested (before retraining on it),
+        the predictions are logged, and every logged prediction whose label is now known gets its outcome."""
+        scored = requests.post(
+            f"{API_BASE_URL}/monitoring/score-new-rows",
+            json={"after_date": ingest_summary.get("previous_last_date")},
+            timeout=300,
+        )
+        scored.raise_for_status()
+        matched = requests.post(f"{API_BASE_URL}/monitoring/match-outcomes", timeout=60)
+        matched.raise_for_status()
+        summary = requests.get(f"{API_BASE_URL}/monitoring/prediction-log/summary", timeout=60)
+        summary.raise_for_status()
+        return {"ingest": ingest_summary, "scored": scored.json(), "matched": matched.json(), "production": summary.json()}
+
+    @task
+    def train_and_evaluate_model(previous: Dict[str, Any], n_estimators: int = 300, max_depth: int = 5) -> Dict[str, Any]:
+        """Step 3: POST /training/ - train a challenger; the API compares it with the champion on the same test set."""
         response = requests.post(
             f"{API_BASE_URL}/training/",
             json={"n_estimators": n_estimators, "max_depth": max_depth},
             timeout=600,
         )
         response.raise_for_status()
-        return {"ingest": ingest_summary, "training": response.json()}
+        return {**previous, "training": response.json()}
 
     @task
     def report_decision(payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Step 3: surface the promote / keep-champion decision in the task log and XCom."""
+        """Step 4: surface the promote / keep-champion decision in the task log and XCom."""
         mlflow_info = payload["training"].get("mlflow", {})
         summary = {
             "new_version": mlflow_info.get("version"),
@@ -70,10 +86,14 @@ with DAG(
             "champion_version_before": mlflow_info.get("champion_version"),
             "rows_inserted_today": payload["ingest"].get("rows_inserted"),
             "data_up_to": payload["ingest"].get("new_last_date") or payload["ingest"].get("last_date"),
+            "predictions_scored_today": payload["scored"].get("scored"),
+            "production_matched_total": payload["production"].get("matched"),
+            "production_metrics": payload["production"].get("metrics"),
         }
         print(summary)
         return summary
 
     ingested = ingest_data()
-    trained = train_and_evaluate_model(ingested)
+    monitored = score_and_match(ingested)
+    trained = train_and_evaluate_model(monitored)
     report_decision(trained)
