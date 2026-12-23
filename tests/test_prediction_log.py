@@ -28,7 +28,8 @@ def test_forecast_is_matched_after_the_label_arrives(db, full_df):
     assert (logged["is_forecast"] == 1).all() and (logged["model_version"] == "4").all()
     assert logged["actual"].isna().all()
 
-    assert pl.match_outcomes(url) == {"newly_matched": 0, "still_pending": 3}  # label not there yet
+    waiting = pl.match_outcomes(url)  # label not there yet
+    assert waiting["newly_matched"] == 0 and waiting["still_pending"] == 3
 
     ingest_batch_df(future, db_url=url)
     assert pl.match_outcomes(url)["newly_matched"] == 3

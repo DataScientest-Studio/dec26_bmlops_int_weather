@@ -165,3 +165,11 @@ def test_segments_endpoint(client):
     assert body["by"] == "region" and "segments" in body
     assert client.get("/monitoring/prediction-log/segments?by=location").status_code == 200
     assert client.get("/monitoring/prediction-log/segments?by=planet").status_code == 422
+
+
+def test_degradation_endpoint(client):
+    r = client.get("/monitoring/prediction-log/degradation")
+    assert r.status_code == 200, r.text
+    assert r.json()["by"] == "region" and "segments" in r.json()
+    assert client.get("/monitoring/prediction-log/degradation?same_season=false").status_code == 200
+    assert client.get("/monitoring/prediction-log/degradation?by=planet").status_code == 422

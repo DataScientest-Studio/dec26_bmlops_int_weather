@@ -7,6 +7,7 @@ from sqlalchemy import create_engine, inspect, text
 
 from src.data import daily_batches
 from src.monitoring import prediction_log
+from src.monitoring.degradation import degradation_report
 from src.monitoring.scoring import score_new_rows
 from src.monitoring.segments import segment_report
 
@@ -60,3 +61,20 @@ def log_segments(
     include_backfill: bool = False,
 ) -> Dict[str, Any]:
     return segment_report(by=by, since=since, min_n=min_n, forecasts_only=not include_backfill)
+
+
+@router.get("/prediction-log/degradation", summary="Real degradation vs expected seasonal variation")
+def log_degradation(
+    by: Literal["region", "location"] = "region",
+    recent_days: int = 30,
+    until: Optional[str] = None,
+    min_days: int = 10,
+    z_crit: float = 2.0,
+    min_effect: float = 0.05,
+    min_raw_effect: float = 0.01,
+    same_season: bool = True,
+    include_backfill: bool = False,
+) -> Dict[str, Any]:
+    return degradation_report(by=by, recent_days=recent_days, until=until, min_days=min_days, z_crit=z_crit,
+                              min_effect=min_effect,
+                              min_raw_effect=min_raw_effect, same_season=same_season, forecasts_only=not include_backfill)

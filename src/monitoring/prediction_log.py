@@ -34,7 +34,8 @@ _DDL = [
         data_last_date TEXT,
         is_forecast INTEGER NOT NULL DEFAULT 0,
         actual INTEGER,
-        matched_at TEXT
+        matched_at TEXT,
+        clim_prob REAL
     )""",
     f"CREATE INDEX IF NOT EXISTS ix_{LOG_TABLE}_key ON {LOG_TABLE} (location, obs_date)",
     f"CREATE INDEX IF NOT EXISTS ix_{LOG_TABLE}_actual ON {LOG_TABLE} (actual)",
@@ -67,6 +68,9 @@ def ensure_table(db_url: str = DB_URL) -> None:
     with engine.begin() as conn:
         for statement in _DDL:
             conn.execute(text(statement))
+        columns = {row[1] for row in conn.execute(text(f"PRAGMA table_info({LOG_TABLE})"))}
+        if "clim_prob" not in columns:  # table created by an earlier version
+            conn.execute(text(f"ALTER TABLE {LOG_TABLE} ADD COLUMN clim_prob REAL"))
 
 
 def log_predictions(
@@ -122,10 +126,29 @@ def match_outcomes(db_url: str = DB_URL) -> Dict[str, int]:
                   AND EXISTS (SELECT 1 FROM {TABLE_NAME} w WHERE {key})
             """), {"now": _now()})
             matched = result.rowcount
+    filled = fill_climatology(db_url)
     with engine.connect() as conn:
         pending = conn.execute(text(
             f"SELECT COUNT(*) FROM {LOG_TABLE} WHERE actual IS NULL AND obs_date IS NOT NULL")).scalar()
-    return {"newly_matched": int(matched), "still_pending": int(pending)}
+    return {"newly_matched": int(matched), "still_pending": int(pending), "climatology_filled": filled}
+
+
+def fill_climatology(db_url: str = DB_URL) -> int:
+    """Store the seasonal-climatology probability for matched predictions (computed from earlier dates only)."""
+    from src.monitoring.climatology import climatology_probs
+
+    engine = create_engine(db_url)
+    todo = pd.read_sql(text(
+        f"SELECT id, location, obs_date FROM {LOG_TABLE} WHERE actual IS NOT NULL AND clim_prob IS NULL"), engine)
+    if todo.empty:
+        return 0
+    probs = climatology_probs(zip(todo["location"], todo["obs_date"]), db_url)
+    updates = [{"i": int(r.id), "c": probs[(r.location, r.obs_date)]} for r in todo.itertuples()
+               if probs[(r.location, r.obs_date)] is not None]
+    with engine.begin() as conn:
+        for chunk_start in range(0, len(updates), 500):
+            conn.execute(text(f"UPDATE {LOG_TABLE} SET clim_prob = :c WHERE id = :i"), updates[chunk_start:chunk_start + 500])
+    return len(updates)
 
 
 def metrics_for(df: pd.DataFrame) -> Dict[str, Any]:

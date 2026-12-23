@@ -91,7 +91,7 @@ Missing features are allowed (treated as missing values); unknown keys are ignor
 pytest -q
 ```
 
-37 tests cover the daily simulation (continues after the last date, no duplicates, completes), the chronological
+47 tests cover the daily simulation (continues after the last date, no duplicates, completes), the chronological
 split, champion promotion (first model, weaker model rejected, champion re-scored on the candidate's test set,
 `min_delta`) and the API (train, predict, upload, ingest). Tests run in a temporary folder and never touch your
 database or `mlflow.db`. GitHub Actions (`.github/workflows/python-app.yml`) runs flake8 and pytest on `master` and
@@ -144,6 +144,7 @@ Environment variables: `WEATHER_DATA_DIR`, `WEATHER_MODEL_DIR`, `MLFLOW_TRACKING
 | `POST /monitoring/score-new-rows` | predict newly ingested rows with the champion and log them |
 | `POST /monitoring/match-outcomes` | attach actual outcomes to logged predictions |
 | `GET /monitoring/prediction-log/summary` | production accuracy, Brier score, ROC-AUC, overall and by model version |
+| `GET /monitoring/prediction-log/degradation` | real degradation vs expected seasonal variation, per region (`?same_season=false`, `?recent_days=30`) |
 | `GET /monitoring/prediction-log/segments` | the same metrics per region (`?by=location` per station, `?since=YYYY-MM-DD`, `?min_n=30`) |
 
 **Per-region monitoring** (`src/monitoring/segments.py`, groups in `src/monitoring/regions.py`): an acceptable
@@ -155,7 +156,29 @@ frequency). Status: `insufficient_data` (< `min_n` matched forecasts, default 30
 `regions_needing_attention`. These rules are a first version; separating real degradation from normal seasonal
 variation is the next step.
 
-_Next (Track A): seasonal vs real degradation, retraining rule, latency._
+**Seasonal variation vs real degradation** (`src/monitoring/degradation.py`, `climatology.py`): accuracy and Brier
+score move with the season and with how often it rains, so a plain threshold raises false alarms (for example, in the
+tropical dry season the raw Brier score halves while the model is actually worse than the baseline). Each matched
+forecast therefore also stores the **seasonal climatology** probability for that station (rain frequency at the same
+time of year in earlier years, using only dates before the forecast), and the model is judged by its Brier skill score
+against it. A region's recent window (default 30 days) is compared with the same time of year in earlier years
+(`same_season_earlier_years`; in the first year of production it falls back to `all_earlier`, which is less reliable
+and is reported as such). Significance comes from a bootstrap over days.
+
+| Status | Meaning |
+|---|---|
+| `degraded` | skill fell by >= 0.05 and z <= -2: real degradation |
+| `seasonal_variation` | raw Brier got significantly worse but the skill did not: the season is harder, the model is fine |
+| `improved` / `stable` | skill rose significantly / no significant change |
+| `insufficient_data` | fewer than 10 recent or 20 reference days |
+
+Measured on a 5-year simulation (2010-2015, 82,000 matched forecasts, one check every 61 days): with the same-season
+reference 5 % of checks said `degraded`, in line with the z >= 2 threshold; comparing with all earlier days instead
+gave 18 %. Even so, about one check in twenty is a false alarm, so **a retraining rule should require the status to
+persist** over several checks rather than react to one. In very dry seasons the baseline error is tiny and the data too
+thin to judge a region, which shows as a wide, non-significant change.
+
+_Next (Track A): retraining rule that uses these signals, latency._
 
 ## Modeling (Track B)
 

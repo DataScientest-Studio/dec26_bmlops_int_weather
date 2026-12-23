@@ -62,8 +62,10 @@ with DAG(
         summary.raise_for_status()
         segments = requests.get(f"{API_BASE_URL}/monitoring/prediction-log/segments", timeout=60)
         segments.raise_for_status()
+        degradation = requests.get(f"{API_BASE_URL}/monitoring/prediction-log/degradation", timeout=120)
+        degradation.raise_for_status()
         return {"ingest": ingest_summary, "scored": scored.json(), "matched": matched.json(),
-                "production": summary.json(), "segments": segments.json()}
+                "production": summary.json(), "segments": segments.json(), "degradation": degradation.json()}
 
     @task
     def train_and_evaluate_model(previous: Dict[str, Any], n_estimators: int = 300, max_depth: int = 5) -> Dict[str, Any]:
@@ -93,6 +95,8 @@ with DAG(
             "production_matched_total": payload["production"].get("matched"),
             "production_metrics": payload["production"].get("metrics"),
             "regions_needing_attention": payload["segments"].get("needs_attention", []),
+            "regions_degraded": payload["degradation"].get("degraded", []),
+            "degradation_overall": (payload["degradation"].get("overall") or {}).get("status"),
         }
         print(summary)
         return summary
