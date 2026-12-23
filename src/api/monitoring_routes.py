@@ -1,10 +1,13 @@
 """Monitoring endpoints (Track A). Add new /monitoring/* routes here, not in main.py."""
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, inspect, text
 
 from src.data import daily_batches
+from src.monitoring import prediction_log
+from src.monitoring.scoring import score_new_rows
 
 router = APIRouter(prefix="/monitoring", tags=["Monitoring"])
 
@@ -19,3 +22,30 @@ def data_status() -> Dict[str, Any]:
             f"SELECT COUNT(*), MIN(date), MAX(date), COUNT(DISTINCT location) FROM {daily_batches.TABLE_NAME}"
         )).one()
     return {"rows": row[0], "first_date": str(row[1])[:10], "last_date": str(row[2])[:10], "locations": row[3]}
+
+
+class ScoreRequest(BaseModel):
+    after_date: Optional[str] = Field(
+        default=None, description="Score rows with date > after_date (default: only the newest day in the database)")
+    max_rows: int = Field(default=5000, ge=1, le=100000)
+
+
+@router.post("/score-new-rows", summary="Predict newly ingested rows with the champion and log them")
+def score_rows(payload: Optional[ScoreRequest] = None) -> Dict[str, Any]:
+    params = payload or ScoreRequest()
+    try:
+        return score_new_rows(after_date=params.after_date, max_rows=params.max_rows)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Scoring failed: {exc}")
+
+
+@router.post("/match-outcomes", summary="Attach actual outcomes to logged predictions")
+def match() -> Dict[str, int]:
+    return prediction_log.match_outcomes()
+
+
+@router.get("/prediction-log/summary", summary="Production metrics from matched predictions")
+def log_summary(include_backfill: bool = False) -> Dict[str, Any]:
+    return prediction_log.summary(forecasts_only=not include_backfill)

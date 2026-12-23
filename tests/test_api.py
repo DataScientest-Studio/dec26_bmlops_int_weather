@@ -77,6 +77,7 @@ def test_ingest_open_meteo_is_wired(client, monkeypatch):
 
     monkeypatch.setattr(api, "fetch_open_meteo_recent_batch", lambda days_ago=1: pd.DataFrame(
         [{"date": "2030-01-01", "location": "Sydney", "mintemp": 10.0}]))
+    monkeypatch.setattr(api, "ingest_batch_df", lambda df, **kwargs: len(df))  # do not write a 2030 row to the shared DB
     r = client.post("/data/ingest", json={"source": "open_meteo"})
     assert r.status_code == 200, r.text
     assert r.json()["rows_fetched"] == 1
@@ -93,3 +94,65 @@ def test_monitoring_data_status(client, loaded_db):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["rows"] > 0 and body["locations"] == 3 and body["last_date"] >= loaded_db
+
+
+def _log_count():
+    from sqlalchemy import create_engine, text
+
+    from src.data.daily_batches import DB_URL
+    from src.monitoring.prediction_log import LOG_TABLE, ensure_table
+
+    ensure_table()
+    with create_engine(DB_URL).connect() as conn:
+        return conn.execute(text(f"select count(*) from {LOG_TABLE}")).scalar()
+
+
+def test_predict_writes_a_log_row(client):
+    client.post("/training/", json={"n_estimators": 20, "max_depth": 3})
+    before = _log_count()
+    client.post("/predict/", json={"records": dict(SAMPLE, date="2031-01-01")})
+    assert _log_count() == before + 1
+
+
+def test_prediction_logging_can_be_disabled(client, monkeypatch):
+    client.post("/training/", json={"n_estimators": 20, "max_depth": 3})
+    monkeypatch.setenv("PREDICTION_LOGGING", "off")
+    before = _log_count()
+    assert client.post("/predict/", json={"records": SAMPLE}).status_code == 200
+    assert _log_count() == before
+
+
+def test_logging_failure_does_not_break_predict(client, monkeypatch):
+    import src.api.main as api
+
+    client.post("/training/", json={"n_estimators": 20, "max_depth": 3})
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(api, "log_predictions", boom)
+    assert client.post("/predict/", json={"records": SAMPLE}).status_code == 200
+
+
+def test_daily_sequence_ingest_score_match_summary(client, full_df, tmp_path, monkeypatch):
+    """The DAG order: ingest a day -> score it with the champion -> match -> production metrics."""
+    import src.data.daily_batches as db
+
+    source = tmp_path / "source.csv"
+    full_df.to_csv(source, index=False)
+    monkeypatch.setattr(db, "SIMULATION_SOURCE_CSV", source)
+    client.post("/training/", json={"n_estimators": 20, "max_depth": 3})
+
+    before = client.get("/monitoring/prediction-log/summary").json()["matched"]
+    ingest = client.post("/data/ingest", json={"days": 2}).json()
+    scored = client.post("/monitoring/score-new-rows", json={"after_date": ingest["previous_last_date"]})
+    assert scored.status_code == 200, scored.text
+    assert scored.json()["scored"] == ingest["rows_inserted"] > 0
+    assert client.post("/monitoring/score-new-rows", json={"after_date": ingest["previous_last_date"]}).json()["scored"] == 0
+
+    matched = client.post("/monitoring/match-outcomes").json()
+    assert matched["newly_matched"] >= scored.json()["scored"] - 3   # last day's label may be missing in the source
+
+    summary = client.get("/monitoring/prediction-log/summary").json()
+    assert summary["matched"] > before and summary["metrics"]["n"] == summary["matched"]
+    assert 0.0 <= summary["metrics"]["accuracy"] <= 1.0

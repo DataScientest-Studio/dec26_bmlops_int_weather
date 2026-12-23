@@ -1,4 +1,5 @@
 import logging
+import os
 import re
 from typing import Any, Dict, List, Literal, Optional, Union
 
@@ -7,6 +8,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from src.api.monitoring_routes import router as monitoring_router
+from src.monitoring.prediction_log import log_predictions
 from src.data.daily_batches import fetch_open_meteo_recent_batch, ingest_batch_df, simulate_next_day_batch
 from src.data.make_dataset import append_data
 from src.models.predict_model import (
@@ -84,6 +86,7 @@ class TrainingRequest(BaseModel):
 
 
 class WeatherObservation(BaseModel):
+    date: Optional[str] = Field(default=None, description="Observation date YYYY-MM-DD (needed for seasonal features and to match the outcome later)")
     location: Optional[str] = None
     mintemp: Optional[float] = None
     maxtemp: Optional[float] = None
@@ -189,6 +192,25 @@ def training_upload(file: UploadFile = File(...)) -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Upload training failed: {exc}")
 
 
+def _log_api_predictions(records: Any, output: Any, model_source: Optional[str]) -> None:
+    """Best-effort prediction log: a logging problem must never break a prediction."""
+    if os.getenv("PREDICTION_LOGGING", "on").lower() == "off" or not isinstance(output, dict):
+        return
+    try:
+        rows = records if isinstance(records, list) else [records]
+        probs = output.get("probabilities") or [None] * len(rows)
+        log_predictions(
+            obs_dates=[r.get("date") for r in rows],
+            locations=[r.get("location") for r in rows],
+            probabilities=list(probs),
+            predictions=list(output["predictions"]),
+            model_source=model_source,
+            source="api",
+        )
+    except Exception:
+        logger.exception("Could not write the prediction log")
+
+
 @app.post("/predict/", tags=["Prediction"])
 def predict(payload: PredictRequest) -> Dict[str, Any]:
     try:
@@ -199,6 +221,7 @@ def predict(payload: PredictRequest) -> Dict[str, Any]:
             else payload.records.model_dump()
         )
         output = predict_rain(records=records, return_probabilities=payload.return_probabilities)
+        _log_api_predictions(records, output, model_source)
         meta = {"active_model_source": model_source, "model_version": _model_version(model_source)}
         if isinstance(output, dict):
             return {**meta, **output}

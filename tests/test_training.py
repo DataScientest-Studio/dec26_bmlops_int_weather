@@ -49,3 +49,24 @@ def test_min_delta_blocks_marginal_gain(loaded_db, model_name):
     register_and_maybe_promote_champion(m, X_test, y_test)
     res = register_and_maybe_promote_champion(m, X_test, y_test, min_delta=0.05)  # identical model
     assert res["promoted"] is False
+
+
+def test_served_probability_keeps_missing_values_like_training(loaded_db, model_name, monkeypatch):
+    """Serving must not turn missing measurements into 0: that differs from how the model was trained."""
+    import pandas as pd
+
+    import src.models.predict_model as pm
+    from src.features.build_features import load_db, preprocess_data
+
+    X_train, y_train, X_test, y_test = make_train_test_split()
+    model = train_model(X_train, y_train, 40, 4)
+    monkeypatch.setattr(pm, "load_champion_or_local_model", lambda force_reload=False: (model, "local"))
+
+    row = load_db().iloc[[10]].copy()
+    row["Sunshine"] = float("nan")
+    row["Humidity3pm"] = float("nan")
+    record = {c.lower(): (None if pd.isna(v) else v) for c, v in row.iloc[0].items() if c != "RainTomorrow"}
+    served = pm.predict_rain(record)["probabilities"][0]
+
+    feats = preprocess_data(row.drop(columns=["RainTomorrow"])).reindex(columns=model.feature_names_in_, fill_value=0)
+    assert abs(served - model.predict_proba(feats)[:, 1][0]) < 1e-6
