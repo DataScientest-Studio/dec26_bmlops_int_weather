@@ -80,3 +80,16 @@ def test_ingest_open_meteo_is_wired(client, monkeypatch):
     r = client.post("/data/ingest", json={"source": "open_meteo"})
     assert r.status_code == 200, r.text
     assert r.json()["rows_fetched"] == 1
+
+
+def test_predict_returns_model_version(client):
+    client.post("/training/", json={"n_estimators": 20, "max_depth": 3})
+    body = client.post("/predict/", json={"records": SAMPLE}).json()
+    assert body["model_version"] == "1"
+
+
+def test_monitoring_data_status(client, loaded_db):
+    r = client.get("/monitoring/data-status")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["rows"] > 0 and body["locations"] == 3 and body["last_date"] >= loaded_db

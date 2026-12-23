@@ -1,10 +1,12 @@
 import logging
+import re
 from typing import Any, Dict, List, Literal, Optional, Union
 
 import pandas as pd
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
+from src.api.monitoring_routes import router as monitoring_router
 from src.data.daily_batches import fetch_open_meteo_recent_batch, ingest_batch_df, simulate_next_day_batch
 from src.data.make_dataset import append_data
 from src.models.predict_model import (
@@ -26,6 +28,13 @@ app = FastAPI(
     description="End-to-end training, MLflow @champion promotion, and rain prediction service.",
     version="1.0.0",
 )
+app.include_router(monitoring_router)
+
+
+def _model_version(model_source: Optional[str]) -> Optional[str]:
+    """'mlflow:name@champion (v3)' -> '3'; None for local fallback models."""
+    match = re.search(r"\(v(\d+)\)", model_source or "")
+    return match.group(1) if match else None
 
 CANONICAL_WEATHER_COLUMNS = {
     "date": "Date",
@@ -190,9 +199,10 @@ def predict(payload: PredictRequest) -> Dict[str, Any]:
             else payload.records.model_dump()
         )
         output = predict_rain(records=records, return_probabilities=payload.return_probabilities)
+        meta = {"active_model_source": model_source, "model_version": _model_version(model_source)}
         if isinstance(output, dict):
-            return {"active_model_source": model_source, **output}
-        return {"active_model_source": model_source, "predictions": output}
+            return {**meta, **output}
+        return {**meta, "predictions": output}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Prediction failed: {exc}")
 
