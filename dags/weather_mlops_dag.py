@@ -1,3 +1,9 @@
+"""Daily pipeline: ingest new observations -> retrain -> report the champion decision.
+
+Airflow only orchestrates: every step is an HTTP call to the API container, which owns the
+database, the models and MLflow. This keeps the Airflow image minimal and avoids sharing files
+between containers.
+"""
 import os
 from datetime import datetime, timedelta
 from typing import Any, Dict
@@ -6,9 +12,9 @@ import requests
 from airflow import DAG
 from airflow.decorators import task
 
-API_BASE_URL = os.getenv("MODEL_API_URL", "http://localhost:8000")
-MLFLOW_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
-MODEL_NAME = os.getenv("MLFLOW_MODEL_NAME", "weather_aus_rain_classifier")
+API_BASE_URL = os.getenv("MODEL_API_URL", "http://api:8000")
+INGEST_SOURCE = os.getenv("INGEST_SOURCE", "simulation")  # "simulation" or "open_meteo"
+INGEST_DAYS_PER_RUN = int(os.getenv("INGEST_DAYS_PER_RUN", "1"))
 
 DEFAULT_ARGS = {
     "owner": "mlops-team",
@@ -20,7 +26,7 @@ DEFAULT_ARGS = {
 
 with DAG(
     dag_id="weather_aus_etl_train_promote",
-    description="Daily ETL batch ingestion, model training via FastAPI, and MLflow @champion promotion check.",
+    description="Daily ingestion, model training and champion/challenger decision, all through the API.",
     schedule="@daily",
     start_date=datetime(2026, 12, 1),
     catchup=False,
@@ -30,82 +36,44 @@ with DAG(
 ) as dag:
 
     @task
-    def extract_transform_load_data(use_open_meteo: bool = False, days_ago: int = 1) -> Dict[str, Any]:
-        """Step 1: Ingest the next simulated daily batch or recent Open-Meteo data into the DB."""
-        from src.data.daily_batches import (
-            fetch_open_meteo_recent_batch,
-            ingest_batch_df,
-            simulate_next_day_batch,
-        )
-
-        if use_open_meteo:
-            df = fetch_open_meteo_recent_batch(days_ago=days_ago)
-            inserted = ingest_batch_df(df)
-            return {
-                "source": "open_meteo",
-                "rows_fetched": len(df),
-                "rows_inserted": inserted,
-            }
-
-        result = simulate_next_day_batch()
-        return {
-            "source": "daily_batch",
-            **result,
-        }
-
-    @task
-    def train_and_evaluate_model(
-        etl_summary: Dict[str, Any],
-        n_estimators: int = 300,
-        max_depth: int = 5,
-    ) -> Dict[str, Any]:
-        """Step 2: Call FastAPI POST /training/ to train, evaluate, and log a candidate model."""
+    def ingest_data() -> Dict[str, Any]:
+        """Step 1: POST /data/ingest - add the next day(s) of observations to the database."""
         response = requests.post(
-            f"{API_BASE_URL}/training/",
-            json={
-                "n_estimators": n_estimators,
-                "max_depth": max_depth,
-            },
-            timeout=300,
+            f"{API_BASE_URL}/data/ingest",
+            json={"source": INGEST_SOURCE, "days": INGEST_DAYS_PER_RUN},
+            timeout=120,
         )
         response.raise_for_status()
-        training_result = response.json()
-        return {
-            "etl_summary": etl_summary,
-            "training_result": training_result,
-        }
+        return response.json()
 
     @task
-    def determine_production_model(train_payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Step 3: Verify MLflow @champion status and active model URI after training."""
-        from mlflow.tracking import MlflowClient
+    def train_and_evaluate_model(ingest_summary: Dict[str, Any], n_estimators: int = 300, max_depth: int = 5) -> Dict[str, Any]:
+        """Step 2: POST /training/ - train a challenger; the API compares it with the champion on the same test set."""
+        response = requests.post(
+            f"{API_BASE_URL}/training/",
+            json={"n_estimators": n_estimators, "max_depth": max_depth},
+            timeout=600,
+        )
+        response.raise_for_status()
+        return {"ingest": ingest_summary, "training": response.json()}
 
-        client = MlflowClient(tracking_uri=MLFLOW_TRACKING_URI)
-        training_result = train_payload.get("training_result", {})
-
-        champion_version = None
-        champion_run_id = None
-        champion_roc_auc = None
-
-        try:
-            mv = client.get_model_version_by_alias(MODEL_NAME, "champion")
-            champion_version = mv.version
-            champion_run_id = mv.run_id
-            run = client.get_run(mv.run_id)
-            champion_roc_auc = run.data.metrics.get("roc_auc")
-        except Exception as exc:
-            champion_version = f"unavailable ({exc})"
-
-        return {
-            "model_name": MODEL_NAME,
-            "champion_alias": "@champion",
-            "champion_version": champion_version,
-            "champion_run_id": champion_run_id,
-            "champion_roc_auc": champion_roc_auc,
-            "promoted_in_run": training_result.get("promoted_to_champion"),
-            "active_model_source": training_result.get("active_model_source"),
+    @task
+    def report_decision(payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Step 3: surface the promote / keep-champion decision in the task log and XCom."""
+        mlflow_info = payload["training"].get("mlflow", {})
+        summary = {
+            "new_version": mlflow_info.get("version"),
+            "promoted": mlflow_info.get("promoted"),
+            "reason": mlflow_info.get("reason"),
+            "candidate_roc_auc": mlflow_info.get("candidate_metric"),
+            "champion_roc_auc_same_test": mlflow_info.get("champion_metric_same_test"),
+            "champion_version_before": mlflow_info.get("champion_version"),
+            "rows_inserted_today": payload["ingest"].get("rows_inserted"),
+            "data_up_to": payload["ingest"].get("new_last_date") or payload["ingest"].get("last_date"),
         }
+        print(summary)
+        return summary
 
-    etl_out = extract_transform_load_data(use_open_meteo=False)
-    train_out = train_and_evaluate_model(etl_out, n_estimators=300, max_depth=5)
-    determine_production_model(train_out)
+    ingested = ingest_data()
+    trained = train_and_evaluate_model(ingested)
+    report_decision(trained)

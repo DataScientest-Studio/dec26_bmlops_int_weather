@@ -1,10 +1,11 @@
 import logging
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 import pandas as pd
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
+from src.data.daily_batches import fetch_open_meteo_recent_batch, ingest_batch_df, simulate_next_day_batch
 from src.data.make_dataset import append_data
 from src.models.predict_model import (
     load_champion_or_local_model,
@@ -115,6 +116,29 @@ def health_check() -> Dict[str, Any]:
     except Exception as exc:
         logger.warning("Health check degraded; model unavailable: %s", exc)
         return {"status": "degraded", "model_source": None}
+
+
+class IngestRequest(BaseModel):
+    source: Literal["simulation", "open_meteo"] = Field(
+        default="simulation",
+        description="simulation: next day(s) from the historical CSV; open_meteo: a recent day from the Open-Meteo API",
+    )
+    days: int = Field(default=1, ge=1, le=3650, description="Days to ingest (simulation only)")
+    days_ago: int = Field(default=1, ge=1, le=30, description="Which recent day to fetch (open_meteo only)")
+
+
+@app.post("/data/ingest", summary="Ingest new daily observations into the database", tags=["Data"])
+def ingest_data(payload: Optional[IngestRequest] = None) -> Dict[str, Any]:
+    params = payload or IngestRequest()
+    try:
+        if params.source == "open_meteo":
+            df = fetch_open_meteo_recent_batch(days_ago=params.days_ago)
+            return {"source": "open_meteo", "rows_fetched": len(df), "rows_inserted": ingest_batch_df(df)}
+        return {"source": "simulation", **simulate_next_day_batch(days=params.days)}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Ingestion failed: {exc}")
 
 
 @app.post("/training/", tags=["Training"])

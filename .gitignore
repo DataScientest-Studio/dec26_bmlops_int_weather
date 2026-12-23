@@ -110,3 +110,9 @@ data/daily_batches/
 
 reports/
 drift_report.html
+
+# Local databases and generated state
+mlflow.db
+data/weather.db
+data/*.db
+.pytest_cache/

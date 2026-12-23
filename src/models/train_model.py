@@ -2,16 +2,16 @@
 "Train a model."
 
 from datetime import datetime, timezone
+from pathlib import Path
 import joblib
 from xgboost import XGBClassifier
-from src.config import PATH_MODEL_DIR
 from src.features.build_features import load_db, preprocess_data
 from typing import Any, Dict, Optional
 import os
 import mlflow
 from mlflow.tracking import MlflowClient
 from sklearn.metrics import accuracy_score, roc_auc_score
-from src.config import PATH_MODEL_DIR, PROJECT_ROOT
+from src.config import MLFLOW_ARTIFACT_ROOT, PATH_MODEL_DIR
 
 def _score(model, X, y) -> Dict[str, float]:
     """Metrics of one model on one test set (columns aligned to what the model was trained on)."""
@@ -43,7 +43,7 @@ def register_and_maybe_promote_champion(
 
     experiment = "weather_aus_rain"
     if mlflow.get_experiment_by_name(experiment) is None:
-        mlflow.create_experiment(experiment, artifact_location=(PROJECT_ROOT / "mlruns").as_uri())
+        mlflow.create_experiment(experiment, artifact_location=Path(MLFLOW_ARTIFACT_ROOT).resolve().as_uri())
     mlflow.set_experiment(experiment)
 
     has_test = X_test is not None and y_test is not None and len(X_test) > 0

@@ -12,10 +12,9 @@ x-airflow-common: &airflow-common
     AIRFLOW__API__AUTH_BACKENDS: "airflow.api.auth.backend.basic_auth"
     AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/project/dags
     AIRFLOW__LOGGING__BASE_LOG_FOLDER: /opt/airflow/project/logs
-    PYTHONPATH: /opt/airflow/project
-    MODEL_API_URL: http://host.docker.internal:8000
-    MLFLOW_TRACKING_URI: sqlite:////opt/airflow/project/mlflow.db
-    MLFLOW_MODEL_NAME: weather_aus_rain_classifier
+    MODEL_API_URL: http://api:8000
+    INGEST_SOURCE: simulation        # or: open_meteo
+    INGEST_DAYS_PER_RUN: "1"
   volumes:
     - ./:/opt/airflow/project
   user: "${AIRFLOW_UID:-50000}:0"
@@ -26,6 +25,43 @@ x-airflow-common: &airflow-common
     - weather-mlops-net
 
 services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    image: weather-mlops-api:latest
+    container_name: weather-mlops-api
+    # First start: split the CSV and load the initial history into the database.
+    command:
+      - sh
+      - -c
+      - |
+        [ -f data/weather.db ] || (python -m src.data.split_csv && python -m src.data.make_dataset)
+        exec uvicorn src.api.main:app --host 0.0.0.0 --port 8000
+    environment:
+      WEATHER_DATA_DIR: /app/data
+      WEATHER_MODEL_DIR: /app/models
+      # MLflow state lives in its own volume: the registry stores absolute artifact paths,
+      # so it must not be shared with a database created on the host.
+      MLFLOW_TRACKING_URI: sqlite:////app/mlflow_state/mlflow.db
+      MLFLOW_ARTIFACT_ROOT: /app/mlflow_state/mlruns
+      MLFLOW_MODEL_NAME: weather_aus_rain_classifier
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - mlflow_state:/app/mlflow_state
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/')"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    restart: unless-stopped
+    networks:
+      - weather-mlops-net
+
   postgres:
     image: postgres:15
     container_name: weather-mlops-airflow-db
@@ -85,6 +121,7 @@ services:
 
 volumes:
   airflow_pgdata:
+  mlflow_state:
 
 networks:
   weather-mlops-net:
