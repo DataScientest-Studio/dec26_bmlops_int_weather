@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from src.api.monitoring_routes import router as monitoring_router
 from src.monitoring.prediction_log import log_predictions
+from src.monitoring.retrain_policy import record_training_event
 from src.data.daily_batches import fetch_open_meteo_recent_batch, ingest_batch_df, simulate_next_day_batch
 from src.data.make_dataset import append_data
 from src.models.predict_model import (
@@ -83,6 +84,7 @@ def normalize_weather_df(df: pd.DataFrame) -> pd.DataFrame:
 class TrainingRequest(BaseModel):
     n_estimators: int = Field(default=300, ge=10, le=1000, description="Number of boosting rounds")
     max_depth: Optional[int] = Field(default=5, ge=2, le=100, description="Maximum tree depth (None for unlimited)")
+    trigger: Optional[str] = Field(default="manual", max_length=100, description="Why this training runs (logged)")
 
 
 class WeatherObservation(BaseModel):
@@ -153,6 +155,15 @@ def ingest_data(payload: Optional[IngestRequest] = None) -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Ingestion failed: {exc}")
 
 
+def _log_training_event(trigger: Optional[str], mlflow_info: Optional[Dict[str, Any]]) -> None:
+    """Best-effort: the retraining rule measures time since the last training from this table."""
+    try:
+        info = mlflow_info or {}
+        record_training_event(trigger, info.get("version"), info.get("promoted"))
+    except Exception:
+        logger.exception("Could not record the training event")
+
+
 @app.post("/training/", tags=["Training"])
 def trigger_training(payload: Optional[TrainingRequest] = None) -> Dict[str, Any]:
     params = payload or TrainingRequest()
@@ -163,6 +174,7 @@ def trigger_training(payload: Optional[TrainingRequest] = None) -> Dict[str, Any
         )
         _, model_source = load_champion_or_local_model(force_reload=True)
         result["active_model_source"] = model_source
+        _log_training_event(params.trigger, result.get("mlflow"))
         return result
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Training failed: {exc}")
@@ -180,6 +192,7 @@ def training_upload(file: UploadFile = File(...)) -> Dict[str, Any]:
 
         promotion = register_and_maybe_promote_champion(model, X_test, y_test)
         _, model_source = load_champion_or_local_model(force_reload=True)
+        _log_training_event("upload", promotion)
 
         return {
             "message": "Model successfully trained.",

@@ -78,3 +78,15 @@ def test_summary_metrics_and_model_versions(db, full_df):
 def test_length_mismatch_is_rejected(db):
     with pytest.raises(ValueError):
         pl.log_predictions(["2020-01-01"], ["Sydney", "Perth"], [0.5], [1], "local", db_url=db[0])
+
+
+def test_scoring_before_the_first_training_is_not_an_error(loaded_db, monkeypatch):
+    import src.models.predict_model as pm
+    from src.monitoring.scoring import score_new_rows
+
+    def no_model(force_reload=False):
+        raise FileNotFoundError("no model yet")
+
+    monkeypatch.setattr(pm, "load_champion_or_local_model", no_model)
+    result = score_new_rows()
+    assert result["scored"] == 0 and "no model" in result["note"]

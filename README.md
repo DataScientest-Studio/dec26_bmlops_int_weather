@@ -91,7 +91,7 @@ Missing features are allowed (treated as missing values); unknown keys are ignor
 pytest -q
 ```
 
-47 tests cover the daily simulation (continues after the last date, no duplicates, completes), the chronological
+63 tests cover the daily simulation (continues after the last date, no duplicates, completes), the chronological
 split, champion promotion (first model, weaker model rejected, champion re-scored on the candidate's test set,
 `min_delta`) and the API (train, predict, upload, ingest). Tests run in a temporary folder and never touch your
 database or `mlflow.db`. GitHub Actions (`.github/workflows/python-app.yml`) runs flake8 and pytest on `master` and
@@ -144,6 +144,7 @@ Environment variables: `WEATHER_DATA_DIR`, `WEATHER_MODEL_DIR`, `MLFLOW_TRACKING
 | `POST /monitoring/score-new-rows` | predict newly ingested rows with the champion and log them |
 | `POST /monitoring/match-outcomes` | attach actual outcomes to logged predictions |
 | `GET /monitoring/prediction-log/summary` | production accuracy, Brier score, ROC-AUC, overall and by model version |
+| `POST /monitoring/retrain-decision` | today's retraining decision (train / skip) with the reason; stored. `GET /monitoring/retrain-decisions` lists the history |
 | `GET /monitoring/prediction-log/degradation` | real degradation vs expected seasonal variation, per region (`?same_season=false`, `?recent_days=30`) |
 | `GET /monitoring/prediction-log/segments` | the same metrics per region (`?by=location` per station, `?since=YYYY-MM-DD`, `?min_n=30`) |
 
@@ -178,7 +179,29 @@ gave 18 %. Even so, about one check in twenty is a false alarm, so **a retrainin
 persist** over several checks rather than react to one. In very dry seasons the baseline error is tiny and the data too
 thin to judge a region, which shows as a wide, non-significant change.
 
-_Next (Track A): retraining rule that uses these signals, latency._
+**Retraining rule** (`src/monitoring/retrain_policy.py`): the DAG no longer retrains every day. Each data day the API
+decides (`POST /monitoring/retrain-decision`), stores the decision with its reason (table `retrain_decisions`) and every
+training with its trigger (table `training_events`). Rules, in this order:
+
+1. no training recorded yet -> **train**;
+2. a region (or the overall model) was `degraded` on **3 consecutive checks** and the last training is at least **14 days**
+   old -> **train** (`persistent_degradation`); if it is younger, wait (`gap_not_elapsed`);
+3. last training is **90 days** old or more -> **train** (`scheduled_fallback`);
+4. otherwise **skip**.
+
+Checks made before the last training do not count (a new model starts clean), and by default only degradation measured
+against the same season of earlier years counts (`RETRAIN_REQUIRE_SAME_SEASON`), so the first year relies on the 90-day
+fallback. Settings: `RETRAIN_CONSECUTIVE_CHECKS`, `RETRAIN_MIN_GAP_DAYS`, `RETRAIN_FALLBACK_DAYS`. Days are data days, so
+the rule behaves the same in the simulation and in production. A retrain never lowers quality: the new model must still
+beat the champion on the same test set to be promoted.
+
+Replay on 734 simulated days (2010-08 to 2012-09, daily checks): **18 trainings instead of 734** (one per 41 days):
+12 for persistent degradation, 5 scheduled fallbacks, 1 first training; 8 of the 18 new models beat the champion (4 of the 12 degradation-triggered ones).
+Production Brier score was the same as with a fixed 8-week retraining schedule (0.116 in 2011). Limitation: when a
+degradation persists, the rule retrains every 14 days even if retraining does not fix it (several 14-day repeats appear
+in the replay); a back-off after an unsuccessful retrain is a possible next step.
+
+_Next (Track A): latency measurements, optional back-off after an unsuccessful retrain._
 
 ## Modeling (Track B)
 

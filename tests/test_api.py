@@ -173,3 +173,17 @@ def test_degradation_endpoint(client):
     assert r.json()["by"] == "region" and "segments" in r.json()
     assert client.get("/monitoring/prediction-log/degradation?same_season=false").status_code == 200
     assert client.get("/monitoring/prediction-log/degradation?by=planet").status_code == 422
+
+
+def test_training_is_recorded_and_the_rule_sees_it(client):
+    client.post("/training/", json={"n_estimators": 20, "max_depth": 3, "trigger": "unit-test"})
+    history = client.get("/monitoring/retrain-decisions").json()
+    assert history["training_events"][0]["trigger"] == "unit-test"
+
+    decision = client.post("/monitoring/retrain-decision", json={"dry_run": True})
+    assert decision.status_code == 200, decision.text
+    body = decision.json()
+    assert body["days_since_training"] == 0 and body["recorded"] is False
+    assert body["params"] == {"consecutive_checks": 3, "min_gap_days": 14, "fallback_days": 90,
+                              "require_same_season": True}
+    assert body["action"] == "skip"

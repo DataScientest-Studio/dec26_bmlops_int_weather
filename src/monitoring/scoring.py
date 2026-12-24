@@ -26,6 +26,11 @@ def score_new_rows(after_date: Optional[str] = None, max_rows: int = 5000, db_ur
     if after_date is None:
         after_date = (pd.Timestamp(last) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
 
+    try:
+        load_champion_or_local_model(force_reload=False)
+    except FileNotFoundError:   # fresh deployment: nothing to predict with until the first training
+        return {"scored": 0, "after_date": after_date, "note": "no model available yet - nothing scored"}
+
     ensure_table(db_url)
     rows = pd.read_sql(
         text(f"SELECT * FROM {TABLE_NAME} WHERE date > :d ORDER BY date, location LIMIT :n"),

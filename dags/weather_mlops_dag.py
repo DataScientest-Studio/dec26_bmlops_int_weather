@@ -1,4 +1,5 @@
-"""Daily pipeline: ingest -> score with the current champion and match outcomes -> retrain -> report.
+"""Daily pipeline: ingest -> score with the current champion and match outcomes -> retraining decision ->
+train or skip -> report.
 
 Airflow only orchestrates: every step is an HTTP call to the API container, which owns the
 database, the models and MLflow. This keeps the Airflow image minimal and avoids sharing files
@@ -68,40 +69,66 @@ with DAG(
                 "production": summary.json(), "segments": segments.json(), "degradation": degradation.json()}
 
     @task
-    def train_and_evaluate_model(previous: Dict[str, Any], n_estimators: int = 300, max_depth: int = 5) -> Dict[str, Any]:
-        """Step 3: POST /training/ - train a challenger; the API compares it with the champion on the same test set."""
+    def decide_retrain(monitored: Dict[str, Any]) -> Dict[str, Any]:
+        """Step 3: POST /monitoring/retrain-decision - persistent degradation (3 checks in a row, at least 14 days since
+        the last training) or the 90-day fallback. The decision and its reason are stored by the API."""
+        response = requests.post(f"{API_BASE_URL}/monitoring/retrain-decision", json={}, timeout=180)
+        response.raise_for_status()
+        return response.json()
+
+    @task.branch
+    def choose_path(decision: Dict[str, Any]) -> str:
+        return "train_and_evaluate_model" if decision["action"] == "train" else "skip_training"
+
+    @task
+    def train_and_evaluate_model(decision: Dict[str, Any], n_estimators: int = 300, max_depth: int = 5) -> Dict[str, Any]:
+        """Step 4a: POST /training/ - train a challenger; the API compares it with the champion on the same test set."""
         response = requests.post(
             f"{API_BASE_URL}/training/",
-            json={"n_estimators": n_estimators, "max_depth": max_depth},
+            json={"n_estimators": n_estimators, "max_depth": max_depth, "trigger": decision["reason_code"]},
             timeout=600,
         )
         response.raise_for_status()
-        return {**previous, "training": response.json()}
+        return response.json()
 
     @task
-    def report_decision(payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Step 4: surface the promote / keep-champion decision in the task log and XCom."""
-        mlflow_info = payload["training"].get("mlflow", {})
+    def skip_training(decision: Dict[str, Any]) -> Dict[str, Any]:
+        """Step 4b: no retraining today; the champion stays."""
+        print(f"Retraining skipped: {decision['reason']}")
+        return {"skipped": True}
+
+    @task(trigger_rule="none_failed_min_one_success")
+    def report_decision(monitored: Dict[str, Any], decision: Dict[str, Any], training: Any = None) -> Dict[str, Any]:
+        """Step 5: one summary line per day: data, production performance, retrain decision and champion outcome."""
+        mlflow_info = (training or {}).get("mlflow", {})
         summary = {
+            "data_up_to": monitored["ingest"].get("new_last_date") or monitored["ingest"].get("last_date"),
+            "rows_inserted_today": monitored["ingest"].get("rows_inserted"),
+            "predictions_scored_today": monitored["scored"].get("scored"),
+            "production_matched_total": monitored["production"].get("matched"),
+            "production_metrics": monitored["production"].get("metrics"),
+            "regions_needing_attention": monitored["segments"].get("needs_attention", []),
+            "regions_degraded": monitored["degradation"].get("degraded", []),
+            "degradation_overall": (monitored["degradation"].get("overall") or {}).get("status"),
+            "retrain_action": decision["action"],
+            "retrain_reason": decision["reason"],
+            "degradation_streaks": decision["streaks"],
+            "days_since_training": decision["days_since_training"],
             "new_version": mlflow_info.get("version"),
             "promoted": mlflow_info.get("promoted"),
-            "reason": mlflow_info.get("reason"),
+            "promotion_reason": mlflow_info.get("reason"),
             "candidate_roc_auc": mlflow_info.get("candidate_metric"),
             "champion_roc_auc_same_test": mlflow_info.get("champion_metric_same_test"),
-            "champion_version_before": mlflow_info.get("champion_version"),
-            "rows_inserted_today": payload["ingest"].get("rows_inserted"),
-            "data_up_to": payload["ingest"].get("new_last_date") or payload["ingest"].get("last_date"),
-            "predictions_scored_today": payload["scored"].get("scored"),
-            "production_matched_total": payload["production"].get("matched"),
-            "production_metrics": payload["production"].get("metrics"),
-            "regions_needing_attention": payload["segments"].get("needs_attention", []),
-            "regions_degraded": payload["degradation"].get("degraded", []),
-            "degradation_overall": (payload["degradation"].get("overall") or {}).get("status"),
         }
         print(summary)
         return summary
 
     ingested = ingest_data()
     monitored = score_and_match(ingested)
-    trained = train_and_evaluate_model(monitored)
-    report_decision(trained)
+    decision = decide_retrain(monitored)
+    branch = choose_path(decision)
+    trained = train_and_evaluate_model(decision)
+    skipped = skip_training(decision)
+    branch >> [trained, skipped]
+    report = report_decision(monitored, decision, trained)
+    skipped >> report

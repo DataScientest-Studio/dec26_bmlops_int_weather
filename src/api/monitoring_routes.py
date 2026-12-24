@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, inspect, text
 from src.data import daily_batches
 from src.monitoring import prediction_log
 from src.monitoring.degradation import degradation_report
+from src.monitoring.retrain_policy import decision_history, evaluate_retrain
 from src.monitoring.scoring import score_new_rows
 from src.monitoring.segments import segment_report
 
@@ -78,3 +79,28 @@ def log_degradation(
     return degradation_report(by=by, recent_days=recent_days, until=until, min_days=min_days, z_crit=z_crit,
                               min_effect=min_effect,
                               min_raw_effect=min_raw_effect, same_season=same_season, forecasts_only=not include_backfill)
+
+
+class RetrainRequest(BaseModel):
+    consecutive_checks: Optional[int] = Field(default=None, ge=1, le=30, description="default 3")
+    min_gap_days: Optional[int] = Field(default=None, ge=0, le=365, description="default 14")
+    fallback_days: Optional[int] = Field(default=None, ge=1, le=3650, description="default 90")
+    require_same_season: Optional[bool] = Field(
+        default=None, description="count only degradation measured against the same season of earlier years (default true)")
+    dry_run: bool = Field(default=False, description="evaluate without recording the decision")
+
+
+@router.post("/retrain-decision", summary="Decide whether to retrain today (and record why)")
+def retrain_decision(payload: Optional[RetrainRequest] = None) -> Dict[str, Any]:
+    params = payload or RetrainRequest()
+    try:
+        return evaluate_retrain(consecutive_checks=params.consecutive_checks, min_gap_days=params.min_gap_days,
+                                fallback_days=params.fallback_days,
+                                require_same_season=params.require_same_season, dry_run=params.dry_run)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@router.get("/retrain-decisions", summary="History of retraining decisions and trainings")
+def retrain_history(limit: int = 100) -> Dict[str, Any]:
+    return decision_history(limit=limit)
