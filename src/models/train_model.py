@@ -108,10 +108,10 @@ def register_and_maybe_promote_champion(
             promoted, reason = True, "forced"
         elif champion_version is None:
             promoted, reason = True, "no champion yet"
-        elif candidate_score >= champion_score + min_delta:
-            promoted, reason = True, f"{metric_name} {candidate_score:.4f} >= {champion_score:.4f} + {min_delta}"
+        elif candidate_score > champion_score + min_delta:
+            promoted, reason = True, f"{metric_name} {candidate_score:.4f} > {champion_score:.4f} + {min_delta}"
         else:
-            promoted, reason = False, f"{metric_name} {candidate_score:.4f} < {champion_score:.4f} + {min_delta}"
+            promoted, reason = False, f"{metric_name} {candidate_score:.4f} <= {champion_score:.4f} + {min_delta}"
 
         if promoted:
             client.set_registered_model_alias(model_name, alias, version_str)
