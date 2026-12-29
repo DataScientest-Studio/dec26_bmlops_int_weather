@@ -14,13 +14,8 @@ from src.models.predict_model import (
     load_champion_or_local_model,
     predict_rain,
 )
-from src.models.train_model import (
-    make_train_test_split,
-    run_training,
-    save_model,
-    train_model,
-    register_and_maybe_promote_champion,
-)
+from src.models.train_model import run_training
+
 
 logger = logging.getLogger(__name__)
 
@@ -180,28 +175,43 @@ def trigger_training(payload: Optional[TrainingRequest] = None) -> Dict[str, Any
         raise HTTPException(status_code=500, detail=f"Training failed: {exc}")
 
 
-@app.post("/training/upload", summary="Append CSV data and train a local model", tags=["Training"])
+@app.post(
+    "/training/upload",
+    summary="Append CSV data and train a new model",
+    tags=["Training"]
+)
 def training_upload(file: UploadFile = File(...)) -> Dict[str, Any]:
+    """Append new weather observations and trigger the training pipeline."""
+
     try:
+        # Read and normalize uploaded CSV
         df_new = pd.read_csv(file.file)
         df_new = normalize_weather_df(df_new)
-        append_data(df_new)
-        X_train, y_train, X_test, y_test = make_train_test_split()
-        model = train_model(X_train, y_train)
-        model_path = save_model(model)
 
-        promotion = register_and_maybe_promote_champion(model, X_test, y_test)
+        # Append new observations to database
+        append_data(df_new)
+
+        # Run training pipeline
+        result = run_training()
+
+        # Reload active champion
         _, model_source = load_champion_or_local_model(force_reload=True)
 
-        return {
-            "message": "Model successfully trained.",
-            "filename": file.filename,
-            "model_path": str(model_path),
-            "mlflow": promotion,
-            "active_model_source": model_source,
-        }
+        # Extend training results with upload information
+        result["filename"] = file.filename
+        result["active_model_source"] = model_source
+        result["message"] = "Model successfully trained."
+
+        return result
+
+    except HTTPException:
+        raise
+
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Upload training failed: {exc}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Upload training failed: {exc}"
+        ) from exc
 
 
 @app.post("/predict/", tags=["Prediction"])

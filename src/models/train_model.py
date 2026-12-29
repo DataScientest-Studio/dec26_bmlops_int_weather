@@ -218,9 +218,8 @@ def save_model(model):
 
 
 if __name__ == "__main__":
-    X_train, y_train, X_test, y_test = make_train_test_split()
-    model = train_model(X_train, y_train)
-    model_path = save_model(model)
-    promotion = register_and_maybe_promote_champion(model, X_test, y_test)
-    print("Saved:", model_path, "MLflow:", promotion)
+    results = run_training()
+
+    print("Saved:", results["model_path"])
+    print("MLflow:", results["mlflow"])
     
