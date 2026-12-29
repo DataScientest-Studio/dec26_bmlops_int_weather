@@ -1,20 +1,14 @@
 "Predict weather from a trained model."
 
-from pathlib import Path
-
 import joblib
 import os
+from pathlib import Path
 import threading
 from typing import Any, Dict, List, Optional, Tuple, Union
+
 import mlflow
-import pandas as pd
 import numpy as np
-from src.features.build_features import preprocess_data
-
-_MODEL_CACHE_LOCK = threading.Lock()
-_CACHED_MODEL: Optional[Any] = None
-_CACHED_SOURCE: Optional[str] = None
-
+import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
     precision_score,
@@ -26,6 +20,11 @@ from sklearn.metrics import (
 )
 
 from src.config import PATH_MODEL_DIR
+from src.features.build_features import WEATHER_COLUMNS, preprocess_data
+
+_CACHED_MODEL: Optional[Any] = None
+_CACHED_SOURCE: Optional[str] = None
+_MODEL_CACHE_LOCK = threading.Lock()
 
 
 def grab_latest_model():
@@ -118,114 +117,41 @@ def predict_rain(
     records: Union[Dict[str, Any], List[Dict[str, Any]]],
     return_probabilities: bool = True,
 ) -> Dict[str, Any]:
-    """Run predictions using the active champion or local model."""
-    model, model_source = load_champion_or_local_model(force_reload=False)
+    """Predict next-day rain for one or more weather observations."""
+
+    # Load model
+    model, source = load_champion_or_local_model(force_reload=False)
+
+    # Convert single or multiple observations to DataFrame
     rows = records if isinstance(records, list) else [records]
-    raw_df = pd.DataFrame(rows)
+    raw = pd.DataFrame(rows).rename(columns=WEATHER_COLUMNS)
 
-    estimator = getattr(model, "_model_impl", None)
-    sklearn_model = getattr(estimator, "sklearn_model", model)
-    is_sklearn_pipeline = hasattr(sklearn_model, "named_steps") and "prep" in sklearn_model.named_steps
+    # Ensure all input columns are present
+    inputs = [col for col in WEATHER_COLUMNS.values() if col != "RainTomorrow"]
 
-    if is_sklearn_pipeline:
-        feature_names = getattr(sklearn_model, "feature_names_in_", None)
-        features_df = (
-            raw_df.reindex(columns=feature_names) if feature_names is not None else raw_df
-        )
-    else:
-        rename_map = {
-            "date": "Date",
-            "location": "Location",
-            "mintemp": "MinTemp",
-            "maxtemp": "MaxTemp",
-            "rainfall": "Rainfall",
-            "evaporation": "Evaporation",
-            "sunshine": "Sunshine",
-            "windgustdir": "WindGustDir",
-            "windgustspeed": "WindGustSpeed",
-            "winddir9am": "WindDir9am",
-            "winddir3pm": "WindDir3pm",
-            "windspeed9am": "WindSpeed9am",
-            "windspeed3pm": "WindSpeed3pm",
-            "humidity9am": "Humidity9am",
-            "humidity3pm": "Humidity3pm",
-            "pressure9am": "Pressure9am",
-            "pressure3pm": "Pressure3pm",
-            "cloud9am": "Cloud9am",
-            "cloud3pm": "Cloud3pm",
-            "temp9am": "Temp9am",
-            "temp3pm": "Temp3pm",
-            "raintoday": "RainToday",
-            "raintomorrow": "RainTomorrow",
-        }
-        df_for_prep = raw_df.rename(columns=rename_map).copy()
-        if "Date" not in df_for_prep.columns:
-            df_for_prep["Date"] = "2026-12-19"
-        for col in ("Location", "WindGustDir", "WindDir9am", "WindDir3pm"):
-            if col not in df_for_prep.columns:
-                df_for_prep[col] = None
-        features_df = preprocess_data(df_for_prep)
-        feature_names = getattr(sklearn_model, "feature_names_in_", None)
-        if feature_names is not None:
-            features_df = features_df.reindex(columns=feature_names, fill_value=0)
-        features_df = features_df.apply(pd.to_numeric, errors="coerce").fillna(0)
+    # Preprocess data
+    features = preprocess_data(raw.reindex(columns=inputs))
 
-    if hasattr(model, "predict_proba") and not hasattr(model, "unwrap_python_model"):
-        preds = predict_weather(model, features_df)
-        if return_probabilities:
-            raw_probs = np.asarray(probability_weather(model, features_df))
-            probs = raw_probs[:, 1] if raw_probs.ndim == 2 and raw_probs.shape[1] > 1 else np.atleast_1d(raw_probs)
-        else:
-            probs = None
-    else:
-        pyfunc_output = model.predict(features_df)
-        probs = None
+    # Align features with training data and preserve missing values
+    X = features.reindex(
+        columns=model.feature_names_in_,
+        fill_value=0
+    ).astype(float)
 
-        if hasattr(pyfunc_output, "columns"):
-            prob_cols = [c for c in pyfunc_output.columns if "prob" in str(c).lower()]
-            if prob_cols:
-                prob_arr = np.asarray(pyfunc_output[prob_cols[-1]])
-                probs = prob_arr[:, 1] if prob_arr.ndim == 2 and prob_arr.shape[1] > 1 else np.atleast_1d(prob_arr)
-            raw_preds = np.asarray(pyfunc_output.iloc[:, 0])
-        else:
-            raw_preds = np.asarray(pyfunc_output)
-            if raw_preds.ndim == 2 and raw_preds.shape[1] > 1:
-                probs = raw_preds[:, 1]
-                raw_preds = probs >= 0.5
+    # Generate predictions
+    predictions = predict_weather(model, X)
 
-        preds = raw_preds
-
-        if return_probabilities and probs is None:
-            prob_estimator = sklearn_model
-            if not hasattr(prob_estimator, "predict_proba") and hasattr(model, "unwrap_python_model"):
-                unwrapped = model.unwrap_python_model()
-                for attr in ("sklearn_model", "model", "estimator", "_model"):
-                    candidate = getattr(unwrapped, attr, None)
-                    if candidate is not None and hasattr(candidate, "predict_proba"):
-                        prob_estimator = candidate
-                        break
-
-            if hasattr(prob_estimator, "predict_proba"):
-                est_features = getattr(prob_estimator, "feature_names_in_", None)
-                X_prob = (
-                    features_df.reindex(columns=est_features, fill_value=0)
-                    if est_features is not None
-                    else features_df
-                )
-                raw_probs = np.asarray(prob_estimator.predict_proba(X_prob))
-                probs = (
-                    raw_probs[:, 1]
-                    if raw_probs.ndim == 2 and raw_probs.shape[1] > 1
-                    else np.atleast_1d(raw_probs)
-                )
-
-    payload: Dict[str, Any] = {
-        "predictions": [bool(p) for p in preds],
+    result = {
+        "active_model_source": source,
+        "predictions": predictions.astype(bool).tolist(),
         "count": len(rows),
     }
-    if return_probabilities and probs is not None:
-        payload["probabilities"] = [float(p) for p in probs]
-    return payload
+
+    # Optionally include probabilities
+    if return_probabilities:
+        result["probabilities"] = probability_weather(model, X).tolist()
+
+    return result
 
 
 if __name__ == "__main__":
@@ -234,4 +160,3 @@ if __name__ == "__main__":
 
     X_train, y_train, X_test, y_test = make_train_test_split()
     show_metrics(X_test, y_test)
-

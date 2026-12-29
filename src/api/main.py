@@ -1,12 +1,13 @@
 import logging
 from typing import Any, Dict, List, Literal, Optional, Union
 
-import pandas as pd
 from fastapi import FastAPI, File, HTTPException, UploadFile
+import pandas as pd
 from pydantic import BaseModel, Field
 
 from src.data.daily_batches import fetch_open_meteo_recent_batch, ingest_batch_df, simulate_next_day_batch
 from src.data.make_dataset import append_data
+from src.features.build_features import WEATHER_COLUMNS
 from src.models.predict_model import (
     load_champion_or_local_model,
     predict_rain,
@@ -19,6 +20,7 @@ from src.models.train_model import (
     register_and_maybe_promote_champion,
 )
 
+
 logger = logging.getLogger(__name__)
 
 app = FastAPI(
@@ -27,37 +29,12 @@ app = FastAPI(
     version="1.0.0",
 )
 
-CANONICAL_WEATHER_COLUMNS = {
-    "date": "Date",
-    "location": "Location",
-    "mintemp": "MinTemp",
-    "maxtemp": "MaxTemp",
-    "rainfall": "Rainfall",
-    "evaporation": "Evaporation",
-    "sunshine": "Sunshine",
-    "windgustdir": "WindGustDir",
-    "windgustspeed": "WindGustSpeed",
-    "winddir9am": "WindDir9am",
-    "winddir3pm": "WindDir3pm",
-    "windspeed9am": "WindSpeed9am",
-    "windspeed3pm": "WindSpeed3pm",
-    "humidity9am": "Humidity9am",
-    "humidity3pm": "Humidity3pm",
-    "pressure9am": "Pressure9am",
-    "pressure3pm": "Pressure3pm",
-    "cloud9am": "Cloud9am",
-    "cloud3pm": "Cloud3pm",
-    "temp9am": "Temp9am",
-    "temp3pm": "Temp3pm",
-    "raintoday": "RainToday",
-    "raintomorrow": "RainTomorrow",
-}
 
 def normalize_weather_df(df: pd.DataFrame) -> pd.DataFrame:
     rename_map = {
-        col: CANONICAL_WEATHER_COLUMNS[col.strip().lower()]
+        col: WEATHER_COLUMNS[col.strip().lower()]
         for col in df.columns
-        if col.strip().lower() in CANONICAL_WEATHER_COLUMNS
+        if col.strip().lower() in WEATHER_COLUMNS
     }
     normalized = df.rename(columns=rename_map)
     missing = [c for c in ("Date", "Location") if c not in normalized.columns]
@@ -183,18 +160,22 @@ def training_upload(file: UploadFile = File(...)) -> Dict[str, Any]:
 @app.post("/predict/", tags=["Prediction"])
 def predict(payload: PredictRequest) -> Dict[str, Any]:
     try:
-        _, model_source = load_champion_or_local_model(force_reload=False)
         records = (
             [item.model_dump() for item in payload.records]
             if isinstance(payload.records, list)
             else payload.records.model_dump()
         )
-        output = predict_rain(records=records, return_probabilities=payload.return_probabilities)
-        if isinstance(output, dict):
-            return {"active_model_source": model_source, **output}
-        return {"active_model_source": model_source, "predictions": output}
+
+        return predict_rain(
+            records,
+            return_probabilities=payload.return_probabilities
+        )
+
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Prediction failed: {exc}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Prediction failed: {exc}"
+        )
 
 
 @app.post("/model/reload", tags=["Model"])
