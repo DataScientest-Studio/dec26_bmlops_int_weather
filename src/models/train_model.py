@@ -11,7 +11,15 @@ from typing import Any, Dict, Optional
 
 import mlflow
 from mlflow.tracking import MlflowClient
-from sklearn.metrics import accuracy_score, roc_auc_score
+from sklearn.metrics import (
+    accuracy_score,
+    average_precision_score,
+    f1_score,
+    log_loss,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
 from xgboost import XGBClassifier
 
 from src.config import (
@@ -24,14 +32,31 @@ from src.features.build_features import load_db, preprocess_data
 
 
 def _score(model, X, y) -> Dict[str, float]:
-    """Metrics of one model on one test set (columns aligned to what the model was trained on)."""
+    """Evaluate rain predictions on a dataset containing both classes."""
+
+    # Ensure both classes are present for ROC-AUC calculation
+    if set(y) != {0, 1}:
+        raise ValueError("ROC-AUC requires both classes (0 and 1).")
+
+    # Align features with training data
     cols = getattr(model, "feature_names_in_", None)
     if cols is not None:
         X = X.reindex(columns=list(cols), fill_value=0)
-    metrics = {"accuracy": float(accuracy_score(y, model.predict(X)))}
-    if hasattr(model, "predict_proba"):
-        metrics["roc_auc"] = float(roc_auc_score(y, model.predict_proba(X)[:, 1]))
-    return metrics
+
+    # Generate predictions and probabilities
+    y_pred = model.predict(X)
+    y_prob = model.predict_proba(X)[:, 1]
+
+    # Calculate evaluation metrics
+    return {
+        "accuracy": float(accuracy_score(y, y_pred)),
+        "precision": float(precision_score(y, y_pred, zero_division=0)),
+        "recall": float(recall_score(y, y_pred)),
+        "f1": float(f1_score(y, y_pred)),
+        "roc_auc": float(roc_auc_score(y, y_prob)),
+        "average_precision": float(average_precision_score(y, y_prob)),
+        "log_loss": float(log_loss(y, y_prob)),
+    }
 
 
 def _start_mlflow_run(run_name: str):
@@ -85,8 +110,7 @@ def register_and_maybe_promote_champion(
 
         # Candidate
         candidate_metrics = _score(model, X_test, y_test) if has_test else {}
-        for k, v in candidate_metrics.items():
-            mlflow.log_metric(k, v)
+        mlflow.log_metrics(candidate_metrics)
         candidate_score = candidate_metrics.get(metric_name)
         if has_test:
             mlflow.log_metric("test_rows", len(X_test))
