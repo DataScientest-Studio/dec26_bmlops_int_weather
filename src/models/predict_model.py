@@ -32,16 +32,20 @@ def grab_latest_model():
     latest_model_path = max(PATH_MODEL_DIR.glob("model_*.pkl"), default=None)
     return latest_model_path
 
+
 def load_model(model_path: Path):
     return joblib.load(model_path)
+
 
 def predict_weather(model, X_test):
     y_pred = model.predict(X_test)
     return y_pred
 
+
 def probability_weather(model, X_test):
     y_prob = model.predict_proba(X_test)[:, 1]
     return y_prob
+
 
 def show_metrics(model, X_test, y_test):
     y_pred = predict_weather(model, X_test)
@@ -59,16 +63,22 @@ def show_metrics(model, X_test, y_test):
     for name, value in metrics.items():
         print(f"{name}: {value:.4f}")
 
+
 def _try_load_mlflow_champion() -> Optional[Tuple[Any, str]]:
-    """Attempt to load MLflow model alias @champion if configured and reachable."""
+    """Load the current champion model from the MLflow Model Registry."""
     model_name = os.getenv("MLFLOW_MODEL_NAME", "weather_aus_rain_classifier")
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"))
 
     alias = os.getenv("MLFLOW_MODEL_ALIAS", "champion")
-    model_uri = f"models:/{model_name}@{alias}"
     client = mlflow.MlflowClient()
+
+    # Determine current champion version
     version = client.get_model_version_by_alias(model_name, alias)
-    model = mlflow.pyfunc.load_model(model_uri)
+
+    # Load the specific champion version as a native XGBoost classifier
+    model_uri = f"models:/{model_name}/{version.version}"
+    model = mlflow.sklearn.load_model(model_uri)
+
     return model, f"mlflow:{model_name}@{alias} (v{version.version})"
 
 
@@ -216,6 +226,7 @@ def predict_rain(
     if return_probabilities and probs is not None:
         payload["probabilities"] = [float(p) for p in probs]
     return payload
+
 
 if __name__ == "__main__":
     from src.models.train_model import make_train_test_split
