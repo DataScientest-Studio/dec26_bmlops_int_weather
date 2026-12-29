@@ -5,7 +5,6 @@ import threading
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import mlflow
-import numpy as np
 import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
@@ -103,21 +102,25 @@ def predict_rain(
 ) -> Dict[str, Any]:
     """Predict next-day rain for one or more weather observations."""
 
-    # Load model
+    # Load champion model and its source
     model, source = load_champion(force_reload=False)
 
     # Convert single or multiple observations to DataFrame
     rows = records if isinstance(records, list) else [records]
-    raw = pd.DataFrame(rows).rename(columns=WEATHER_COLUMNS)
+    raw_df = pd.DataFrame(rows).rename(columns=WEATHER_COLUMNS)
 
-    # Ensure all input columns are present
-    inputs = [col for col in WEATHER_COLUMNS.values() if col != "RainTomorrow"]
+    # Ensure all input columns exist
+    input_columns = [
+        col for col in WEATHER_COLUMNS.values()
+        if col != "RainTomorrow"
+    ]
+    raw_df = raw_df.reindex(columns=input_columns)
 
-    # Preprocess data
-    features = preprocess_data(raw.reindex(columns=inputs))
+    # Preprocess input data
+    features_df = preprocess_data(raw_df)
 
-    # Align features with training data and preserve missing values
-    X = features.reindex(
+    # Align features with training data
+    X = features_df.reindex(
         columns=model.feature_names_in_,
         fill_value=0
     ).astype(float)
@@ -141,6 +144,15 @@ def predict_rain(
 if __name__ == "__main__":
     from src.models.train_model import make_train_test_split
 
+    _, _, X_test, y_test = make_train_test_split()
 
-    X_train, y_train, X_test, y_test = make_train_test_split()
-    show_metrics(X_test, y_test)
+    model, source = load_champion()
+
+    X_test = X_test.reindex(
+        columns=model.feature_names_in_,
+        fill_value=0
+    ).astype(float)
+
+    print(f"Evaluating {source}")
+
+    show_metrics(model, X_test, y_test)

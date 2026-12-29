@@ -80,6 +80,7 @@ Set `INGEST_SOURCE: open_meteo` in `docker-compose.yaml` to feed the pipeline wi
 | `POST /training/upload` | append a CSV of new observations, then train |
 | `POST /data/ingest` | `{"source": "simulation" \| "open_meteo", "days": 1}` |
 | `POST /model/reload` | reload the champion without restarting |
+| `GET /monitoring/data-status` | rows, first/last date and stations in the database |
 
 Example: `{"records": {"location": "Sydney", "humidity3pm": 85, "pressure3pm": 1002, "raintoday": "Yes"}}`.
 Missing features are allowed (treated as missing values); unknown keys are ignored.
@@ -90,7 +91,7 @@ Missing features are allowed (treated as missing values); unknown keys are ignor
 pytest -q
 ```
 
-19 tests cover the daily simulation (continues after the last date, no duplicates, completes), the chronological
+21 tests cover the daily simulation (continues after the last date, no duplicates, completes), the chronological
 split, champion promotion (first model, weaker model rejected, champion re-scored on the candidate's test set,
 `min_delta`) and the API (train, predict, upload, ingest). Tests run in a temporary folder and never touch your
 database or `mlflow.db`. GitHub Actions (`.github/workflows/python-app.yml`) runs flake8 and pytest on `master` and
@@ -121,6 +122,15 @@ database or `mlflow.db`. GitHub Actions (`.github/workflows/python-app.yml`) run
 
 Environment variables: `WEATHER_DATA_DIR`, `WEATHER_MODEL_DIR`, `MLFLOW_TRACKING_URI`, `MLFLOW_ARTIFACT_ROOT`,
 `MLFLOW_MODEL_NAME`, `SIMULATION_SOURCE_CSV`, `DATABASE_URL`.
+
+## Monitoring (Track A)
+
+_Work in progress: prediction log, outcome matching, per-region metrics, retraining rule. Available now:_
+`GET /monitoring/data-status` (rows, date range and number of stations in the database).
+
+## Modeling (Track B)
+
+_Work in progress: baselines and backtesting, imbalance / calibration / threshold, global vs per-region models, features._
 
 ## Status against the project brief
 

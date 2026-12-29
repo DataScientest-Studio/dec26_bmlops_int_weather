@@ -204,3 +204,23 @@ def test_required_prediction_fields(client, loader, missing):
     assert response.status_code == 422, response.text
     loader.assert_not_called()
 
+
+def test_predict_returns_model_version(client):
+    r = client.post("/training/", json={"n_estimators": 20, "max_depth": 3})
+    assert r.status_code == 200, r.text
+
+    response = client.post("/predict/", json={"records": SAMPLE})
+    assert response.status_code == 200, response.text
+
+    body = response.json()
+    assert body["model_version"] == "1"
+
+
+def test_monitoring_data_status(client, loaded_db):
+    r = client.get("/monitoring/data-status")
+    assert r.status_code == 200, r.text
+
+    body = r.json()
+    assert body["rows"] > 0
+    assert body["locations"] == 3
+    assert body["last_date"] >= loaded_db

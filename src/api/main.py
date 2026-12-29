@@ -1,10 +1,13 @@
+from datetime import date as Date
 import logging
+import re
 from typing import Any, Dict, List, Literal, Optional, Union
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 import pandas as pd
 from pydantic import BaseModel, Field
 
+from src.api.monitoring_routes import router as monitoring_router
 from src.data.daily_batches import fetch_open_meteo_recent_batch, ingest_batch_df, simulate_next_day_batch
 from src.data.make_dataset import append_data
 from src.features.build_features import WEATHER_COLUMNS
@@ -29,6 +32,13 @@ app = FastAPI(
     description="End-to-end training, MLflow @champion promotion, and rain prediction service.",
     version="1.0.0",
 )
+app.include_router(monitoring_router)
+
+
+def _model_version(model_source: Optional[str]) -> Optional[str]:
+    """'mlflow:name@champion (v3)' -> '3'; None for local fallback models."""
+    match = re.search(r"\(v(\d+)\)", model_source or "")
+    return match.group(1) if match else None
 
 
 def normalize_weather_df(df: pd.DataFrame) -> pd.DataFrame:
@@ -53,7 +63,8 @@ class TrainingRequest(BaseModel):
 
 
 class WeatherObservation(BaseModel):
-    location: Optional[str] = None
+    date: Date
+    location: str = Field(..., min_length=1)
     mintemp: Optional[float] = None
     maxtemp: Optional[float] = None
     rainfall: Optional[float] = None
@@ -183,10 +194,18 @@ def predict(payload: PredictRequest) -> Dict[str, Any]:
             else payload.records.model_dump()
         )
 
-        return predict_rain(
-            records,
+        # Generate predictions
+        output = predict_rain(
+            records=records,
             return_probabilities=payload.return_probabilities
         )
+
+        # Extract model version for monitoring
+        output["model_version"] = _model_version(
+            output["active_model_source"]
+        )
+
+        return output
 
     except ChampionUnavailableError as exc:
         logger.exception("Champion loading failed")
@@ -199,7 +218,7 @@ def predict(payload: PredictRequest) -> Dict[str, Any]:
         raise HTTPException(
             status_code=500,
             detail=f"Prediction failed: {exc}"
-        )
+        ) from exc
 
 
 @app.post("/model/reload", tags=["Model"])
