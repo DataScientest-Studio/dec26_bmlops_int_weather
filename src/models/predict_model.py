@@ -218,8 +218,21 @@ def predict_rain(
 
 if __name__ == "__main__":
     from src.models.train_model import make_train_test_split
+    from src.config import MLFLOW_TRACKING_URI, MLFLOW_MODEL_NAME
 
+    # Load evaluation data
+    _, _, X_test, y_test = make_train_test_split()
 
-    X_train, y_train, X_test, y_test = make_train_test_split()
-    show_metrics(X_test, y_test)
+    # Load champion model from MLflow
+    mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+    model_uri = f"models:/{MLFLOW_MODEL_NAME}@champion"
+    model = mlflow.sklearn.load_model(model_uri)
 
+    # Align features with training data
+    X_test = X_test.reindex(
+        columns=model.feature_names_in_,
+        fill_value=0
+    )
+
+    # Evaluate champion
+    show_metrics(model, X_test, y_test)
