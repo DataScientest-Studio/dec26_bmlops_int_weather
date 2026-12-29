@@ -149,8 +149,6 @@ def predict_rain(
             "raintomorrow": "RainTomorrow",
         }
         df_for_prep = raw_df.rename(columns=rename_map).copy()
-        if "Date" not in df_for_prep.columns:
-            df_for_prep["Date"] = "2026-12-19"
         for col in ("Location", "WindGustDir", "WindDir9am", "WindDir3pm"):
             if col not in df_for_prep.columns:
                 df_for_prep[col] = None
