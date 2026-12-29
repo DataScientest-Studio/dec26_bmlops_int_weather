@@ -243,6 +243,10 @@ def train_model(
         "max_depth": max_depth,
     }
 
+    # Log hyperparameters if an MLflow run is active
+    if mlflow.active_run() is not None:
+        mlflow.log_params(hyperparams)
+
     model = XGBClassifier(**hyperparams)
     model.fit(X_train, y_train)
 
