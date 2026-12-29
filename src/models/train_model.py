@@ -1,6 +1,7 @@
 
 "Train a model."
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import joblib
 from math import isfinite
@@ -15,6 +16,7 @@ from xgboost import XGBClassifier
 
 from src.config import (
     MLFLOW_ARTIFACT_ROOT,
+    MLFLOW_TRACKING_URI,
     PATH_MODEL_DIR,
     XGBOOST_PARAMS_DEFAULT,
 )
@@ -32,6 +34,27 @@ def _score(model, X, y) -> Dict[str, float]:
     return metrics
 
 
+def _start_mlflow_run(run_name: str):
+    """Start an MLflow run in the weather forecasting experiment."""
+
+    # Configure tracking URI
+    mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+
+    # Create experiment if it does not exist
+    experiment = "weather_aus_rain"
+
+    if mlflow.get_experiment_by_name(experiment) is None:
+        mlflow.create_experiment(
+            experiment,
+            artifact_location=Path(MLFLOW_ARTIFACT_ROOT).resolve().as_uri(),
+        )
+
+    # Set active experiment
+    mlflow.set_experiment(experiment)
+
+    return mlflow.start_run(run_name=run_name)
+
+
 def register_and_maybe_promote_champion(
     model,
     X_test=None,
@@ -40,24 +63,27 @@ def register_and_maybe_promote_champion(
     metric_name: str = "roc_auc",
     min_delta: float = 0.0,
     force_promote: bool = False,
+    run=None,
 ) -> dict:
-    """Log the candidate, score it AND the current champion on the same test set,
-    and move the @champion alias only if the candidate wins by at least min_delta."""
-    model_name = os.getenv("MLFLOW_MODEL_NAME", "weather_aus_rain_classifier")
-    tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
-    mlflow.set_tracking_uri(tracking_uri)
-    client = MlflowClient()
-    alias = os.getenv("MLFLOW_MODEL_ALIAS", "champion")
+    """Register a candidate and compare it with the current champion."""
 
-    experiment = "weather_aus_rain"
-    if mlflow.get_experiment_by_name(experiment) is None:
-        mlflow.create_experiment(experiment, artifact_location=Path(MLFLOW_ARTIFACT_ROOT).resolve().as_uri())
-    mlflow.set_experiment(experiment)
+    model_name = os.getenv(
+        "MLFLOW_MODEL_NAME", "weather_aus_rain_classifier"
+    )
+    alias = os.getenv("MLFLOW_MODEL_ALIAS", "champion")
 
     has_test = X_test is not None and y_test is not None and len(X_test) > 0
 
-    # Candidate
-    with mlflow.start_run() as run:
+    # Reuse the active training run or start a standalone registration run
+    run_context = (
+        nullcontext(run) if run is not None
+        else _start_mlflow_run("Model_Registration")
+    )
+
+    with run_context as run:
+        client = MlflowClient()
+
+        # Candidate
         candidate_metrics = _score(model, X_test, y_test) if has_test else {}
         for k, v in candidate_metrics.items():
             mlflow.log_metric(k, v)
@@ -142,12 +168,26 @@ def run_training(
     n_estimators: int = XGBOOST_PARAMS_DEFAULT["n_estimators"],
     max_depth: Optional[int] = XGBOOST_PARAMS_DEFAULT["max_depth"],
 ) -> Dict[str, Any]:
-    """Train a model using existing pipeline helpers and return a summary dict."""
-    X_train, y_train, X_test, y_test = make_train_test_split()
+    """Run the complete training pipeline with MLflow tracking."""
 
-    model = train_model(X_train, y_train, n_estimators, max_depth)
-    model_path = save_model(model)
-    promotion = register_and_maybe_promote_champion(model, X_test, y_test)
+    with _start_mlflow_run("Model_Training") as run:
+
+        # Prepare training and test data
+        X_train, y_train, X_test, y_test = make_train_test_split()
+
+        # Train model
+        model = train_model(X_train, y_train, n_estimators, max_depth)
+
+        # Save model locally
+        model_path = save_model(model)
+
+        # Register model and compare with champion
+        promotion = register_and_maybe_promote_champion(
+            model,
+            X_test,
+            y_test,
+            run=run
+        )
 
     return {
         "status": "ok",
