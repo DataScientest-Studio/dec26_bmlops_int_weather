@@ -158,7 +158,8 @@ def predict_rain(
         feature_names = getattr(sklearn_model, "feature_names_in_", None)
         if feature_names is not None:
             features_df = features_df.reindex(columns=feature_names, fill_value=0)
-        features_df = features_df.apply(pd.to_numeric, errors="coerce").fillna(0)
+        # Ensure numeric data types while preserving missing values for XGBoost
+        features_df = features_df.apply(pd.to_numeric, errors="coerce")
 
     if hasattr(model, "predict_proba") and not hasattr(model, "unwrap_python_model"):
         preds = predict_weather(model, features_df)
