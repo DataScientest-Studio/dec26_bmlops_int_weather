@@ -9,7 +9,8 @@ from src.data.daily_batches import fetch_open_meteo_recent_batch, ingest_batch_d
 from src.data.make_dataset import append_data
 from src.features.build_features import WEATHER_COLUMNS
 from src.models.predict_model import (
-    load_champion_or_local_model,
+    ChampionUnavailableError,
+    load_champion,
     predict_rain,
 )
 from src.models.train_model import (
@@ -88,7 +89,7 @@ def root() -> Dict[str, str]:
 @app.get("/health", summary="Check API availability", tags=["Health"])
 def health_check() -> Dict[str, Any]:
     try:
-        _, model_source = load_champion_or_local_model(force_reload=False)
+        _, model_source = load_champion(force_reload=False)
         return {"status": "ok", "model_source": model_source}
     except Exception as exc:
         logger.warning("Health check degraded; model unavailable: %s", exc)
@@ -126,9 +127,17 @@ def trigger_training(payload: Optional[TrainingRequest] = None) -> Dict[str, Any
             n_estimators=params.n_estimators,
             max_depth=params.max_depth,
         )
-        _, model_source = load_champion_or_local_model(force_reload=True)
+        _, model_source = load_champion(force_reload=True)
         result["active_model_source"] = model_source
         return result
+
+    except ChampionUnavailableError as exc:
+        logger.exception("Champion loading failed")
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc)
+        ) from exc
+    
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Training failed: {exc}")
 
@@ -144,7 +153,7 @@ def training_upload(file: UploadFile = File(...)) -> Dict[str, Any]:
         model_path = save_model(model)
 
         promotion = register_and_maybe_promote_champion(model, X_test, y_test)
-        _, model_source = load_champion_or_local_model(force_reload=True)
+        _, model_source = load_champion(force_reload=True)
 
         return {
             "message": "Model successfully trained.",
@@ -153,6 +162,14 @@ def training_upload(file: UploadFile = File(...)) -> Dict[str, Any]:
             "mlflow": promotion,
             "active_model_source": model_source,
         }
+    
+    except ChampionUnavailableError as exc:
+        logger.exception("Champion loading failed")
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc)
+        ) from exc
+    
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Upload training failed: {exc}")
 
@@ -171,6 +188,13 @@ def predict(payload: PredictRequest) -> Dict[str, Any]:
             return_probabilities=payload.return_probabilities
         )
 
+    except ChampionUnavailableError as exc:
+        logger.exception("Champion loading failed")
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc)
+        ) from exc
+
     except Exception as exc:
         raise HTTPException(
             status_code=500,
@@ -180,5 +204,18 @@ def predict(payload: PredictRequest) -> Dict[str, Any]:
 
 @app.post("/model/reload", tags=["Model"])
 def reload_model() -> Dict[str, Any]:
-    _, model_source = load_champion_or_local_model(force_reload=True)
-    return {"status": "reloaded", "active_model_source": model_source}
+    try:
+        _, model_source = load_champion(force_reload=True)
+
+        return {
+            "status": "reloaded",
+            "active_model_source": model_source
+        }
+
+    except ChampionUnavailableError as exc:
+        logger.exception("Champion reload failed")
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc)
+        ) from exc
+    

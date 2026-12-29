@@ -1,8 +1,6 @@
 "Predict weather from a trained model."
 
-import joblib
 import os
-from pathlib import Path
 import threading
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -19,21 +17,11 @@ from sklearn.metrics import (
     log_loss
 )
 
-from src.config import PATH_MODEL_DIR
 from src.features.build_features import WEATHER_COLUMNS, preprocess_data
 
 _CACHED_MODEL: Optional[Any] = None
 _CACHED_SOURCE: Optional[str] = None
 _MODEL_CACHE_LOCK = threading.Lock()
-
-
-def grab_latest_model():
-    latest_model_path = max(PATH_MODEL_DIR.glob("model_*.pkl"), default=None)
-    return latest_model_path
-
-
-def load_model(model_path: Path):
-    return joblib.load(model_path)
 
 
 def predict_weather(model, X_test):
@@ -63,7 +51,7 @@ def show_metrics(model, X_test, y_test):
         print(f"{name}: {value:.4f}")
 
 
-def _try_load_mlflow_champion() -> Optional[Tuple[Any, str]]:
+def _load_mlflow_champion() -> Optional[Tuple[Any, str]]:
     """Load the current champion model from the MLflow Model Registry."""
     model_name = os.getenv("MLFLOW_MODEL_NAME", "weather_aus_rain_classifier")
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"))
@@ -81,36 +69,32 @@ def _try_load_mlflow_champion() -> Optional[Tuple[Any, str]]:
     return model, f"mlflow:{model_name}@{alias} (v{version.version})"
 
 
-def load_champion_or_local_model(force_reload: bool = False) -> Tuple[Any, str]:
-    """Return cached (model, source), preferring MLflow @champion and falling back to local."""
+class ChampionUnavailableError(RuntimeError):
+    """The champion could not be loaded from MLflow."""
+
+
+def load_champion(force_reload: bool = False) -> Tuple[Any, str]:
+    """Return the cached champion or load it from MLflow."""
     global _CACHED_MODEL, _CACHED_SOURCE
 
     with _MODEL_CACHE_LOCK:
+
+        # Return cached champion if available
         if not force_reload and _CACHED_MODEL is not None and _CACHED_SOURCE is not None:
             return _CACHED_MODEL, _CACHED_SOURCE
 
+        # Load champion from MLflow
         try:
-            mlflow_loaded = _try_load_mlflow_champion()
-            if mlflow_loaded is not None:
-                _CACHED_MODEL, _CACHED_SOURCE = mlflow_loaded
-                return _CACHED_MODEL, _CACHED_SOURCE
-        except Exception:
-            # Fall back cleanly to local artifacts when MLflow/registry is offline or unseeded.
-            pass
+            model, source = _load_mlflow_champion()
+        except Exception as exc:
+            raise ChampionUnavailableError(
+                "Could not load the MLflow champion."
+            ) from exc
 
-        model_path = grab_latest_model()
-        if model_path is None:
-            baseline = PATH_MODEL_DIR / "baseline_rf.joblib"
-            if baseline.exists():
-                model_path = baseline
-            else:
-                raise FileNotFoundError(
-                    f"No MLflow @champion model available and no local model found in {PATH_MODEL_DIR}"
-                )
-        model = load_model(model_path)
-        _CACHED_MODEL = model
-        _CACHED_SOURCE = f"local:{model_path}"
-        return _CACHED_MODEL, _CACHED_SOURCE
+        # Update cache only after successful loading
+        _CACHED_MODEL, _CACHED_SOURCE = model, source
+
+        return model, source
 
 
 def predict_rain(
@@ -120,7 +104,7 @@ def predict_rain(
     """Predict next-day rain for one or more weather observations."""
 
     # Load model
-    model, source = load_champion_or_local_model(force_reload=False)
+    model, source = load_champion(force_reload=False)
 
     # Convert single or multiple observations to DataFrame
     rows = records if isinstance(records, list) else [records]
