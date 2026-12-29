@@ -79,8 +79,19 @@ def register_and_maybe_promote_champion(
             serialization_format="cloudpickle",
             registered_model_name=model_name,
         )
-        versions = client.search_model_versions(f"name='{model_name}'")
-        version_str = str(max(int(v.version) for v in versions))
+        # Find the model version registered by this run
+        run_id = run.info.run_id
+        versions = client.search_model_versions(
+            filter_string=f"name = '{model_name}' AND run_id = '{run_id}'"
+        )
+        # Ensure exactly one model version is associated with this run
+        if len(versions) != 1:
+            raise ValueError(
+                f"Expected one version of {model_name} for run {run_id}, "
+                f"found {len(versions)}."
+            )
+
+        version_str = str(versions[0].version)
 
         # 3) Decision
         if force_promote:
