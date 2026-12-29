@@ -7,6 +7,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from src.api.monitoring_routes import router as monitoring_router
+from src.config import XGBOOST_PARAMS_DEFAULT
 from src.data.daily_batches import fetch_open_meteo_recent_batch, ingest_batch_df, simulate_next_day_batch
 from src.data.make_dataset import append_data
 from src.models.predict_model import (
@@ -78,9 +79,23 @@ def normalize_weather_df(df: pd.DataFrame) -> pd.DataFrame:
     normalized["Date"] = pd.to_datetime(normalized["Date"]).dt.strftime("%Y-%m-%d")
     return normalized
 
+
 class TrainingRequest(BaseModel):
-    n_estimators: int = Field(default=300, ge=10, le=1000, description="Number of boosting rounds")
-    max_depth: Optional[int] = Field(default=5, ge=2, le=100, description="Maximum tree depth (None for unlimited)")
+    """Hyperparameters for training a new XGBoost model."""
+
+    n_estimators: int = Field(
+        default=XGBOOST_PARAMS_DEFAULT["n_estimators"],
+        ge=10,
+        le=1000,
+        description="Number of boosting rounds"
+    )
+
+    max_depth: int = Field(
+        default=XGBOOST_PARAMS_DEFAULT["max_depth"],
+        ge=2,
+        le=100,
+        description="Maximum tree depth"
+    )
 
 
 class WeatherObservation(BaseModel):

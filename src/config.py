@@ -17,3 +17,12 @@ PATH_MODEL_DIR = Path(os.getenv("WEATHER_MODEL_DIR", str(PROJECT_ROOT / "models"
 MLFLOW_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
 MLFLOW_MODEL_NAME = os.getenv("MLFLOW_MODEL_NAME", "weather_aus_rain_classifier")
 MLFLOW_ARTIFACT_ROOT = os.getenv("MLFLOW_ARTIFACT_ROOT", str(PROJECT_ROOT / "mlruns"))
+
+# XGBoost default hyperparameters
+XGBOOST_PARAMS_DEFAULT = {
+    "n_estimators": 300,
+    "max_depth": 5,
+    "learning_rate": 0.05,
+    "random_state": 42,
+    "n_jobs": -1,
+}

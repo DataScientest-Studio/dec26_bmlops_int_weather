@@ -13,7 +13,11 @@ from mlflow.tracking import MlflowClient
 from sklearn.metrics import accuracy_score, roc_auc_score
 from xgboost import XGBClassifier
 
-from src.config import MLFLOW_ARTIFACT_ROOT, PATH_MODEL_DIR
+from src.config import (
+    MLFLOW_ARTIFACT_ROOT,
+    PATH_MODEL_DIR,
+    XGBOOST_PARAMS_DEFAULT,
+)
 from src.features.build_features import load_db, preprocess_data
 
 
@@ -135,8 +139,8 @@ def register_and_maybe_promote_champion(
 
 
 def run_training(
-    n_estimators: int = 100,
-    max_depth: Optional[int] = 12,
+    n_estimators: int = XGBOOST_PARAMS_DEFAULT["n_estimators"],
+    max_depth: Optional[int] = XGBOOST_PARAMS_DEFAULT["max_depth"],
 ) -> Dict[str, Any]:
     """Train a model using existing pipeline helpers and return a summary dict."""
     X_train, y_train, X_test, y_test = make_train_test_split()
@@ -154,6 +158,7 @@ def run_training(
         "test_rows": len(X_test),
         "mlflow": promotion,
     }
+
 
 def make_train_test_split(train_ratio=0.8):
     df = load_db()
@@ -183,16 +188,26 @@ def make_train_test_split(train_ratio=0.8):
 
     return X_train, y_train, X_test, y_test
 
-def train_model(X_train, y_train, n_estimators=300, max_depth=5):
-    model = XGBClassifier(
-        n_estimators=n_estimators,
-        max_depth=max_depth,
-        learning_rate=0.05,
-        random_state=42,
-        n_jobs=-1
-    )
+
+def train_model(
+    X_train,
+    y_train,
+    n_estimators=XGBOOST_PARAMS_DEFAULT["n_estimators"],
+    max_depth=XGBOOST_PARAMS_DEFAULT["max_depth"],
+):
+    """Train an XGBoost classifier with configurable hyperparameters."""
+
+    # Merge default and custom hyperparameters
+    hyperparams = XGBOOST_PARAMS_DEFAULT | {
+        "n_estimators": n_estimators,
+        "max_depth": max_depth,
+    }
+
+    model = XGBClassifier(**hyperparams)
     model.fit(X_train, y_train)
+
     return model
+
 
 def save_model(model):
     PATH_MODEL_DIR.mkdir(parents=True, exist_ok=True)
