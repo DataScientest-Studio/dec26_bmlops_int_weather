@@ -125,6 +125,7 @@ def register_and_maybe_promote_champion(
     min_delta: float = 0.0,
     force_promote: bool = False,
     run=None,
+    input_example=None,
 ) -> dict:
     """Register a candidate and compare it with the current champion."""
 
@@ -156,6 +157,7 @@ def register_and_maybe_promote_champion(
             artifact_path=artifact_path,
             serialization_format="cloudpickle",
             registered_model_name=model_name,
+            input_example=input_example,
         )
         # Find the model version registered by this run
         run_id = run.info.run_id
@@ -250,7 +252,8 @@ def run_training(
             model,
             X_test,
             y_test,
-            run=run
+            run=run,
+            input_example=X_train.head(3).astype(float),
         )
 
     return {
