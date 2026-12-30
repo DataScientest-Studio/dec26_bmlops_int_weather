@@ -1,11 +1,13 @@
 import mlflow
 import numpy as np
+import pandas as pd
 import pytest
 from sklearn.metrics import roc_auc_score
 
 from src.config import FORECAST_HORIZON_DAYS
 from src.features.build_features import load_db
 from src.models.train_model import (
+    make_train_val_split,
     prepare_training_data,
     register_and_maybe_promote_champion,
     run_training,
@@ -20,7 +22,7 @@ def prepared_data(loaded_db):
     return prepare_training_data(df)
 
 
-def test_split_is_chronological_and_has_both_classes(prepared_data):
+def test_prepared_data_has_both_classes_and_expected_features(prepared_data):
     X_train, y_train, X_val, y_val = prepared_data
 
     assert len(X_train) > len(X_val) > 0
@@ -148,3 +150,88 @@ def test_training_logs_mlflow_metadata(loaded_db, model_name):
         run.data.params["train_end_date"]
         < run.data.params["validation_start_date"]
     )
+
+
+@pytest.mark.parametrize("gap_days, train_days", [(0, 3), (1, 2), (2, 1)])
+def test_split_keeps_dates_together_and_respects_gap(gap_days, train_days):
+    """Check chronological splitting and exclusion of gap days."""
+
+    # Create five observation days with two stations each
+    dates = pd.date_range("2020-01-01", periods=5)
+
+    df = pd.DataFrame({
+        "Date": dates.repeat(2),
+        "Location": ["Sydney", "Perth"] * 5,
+    }).iloc[::-1]
+
+    # Split observations chronologically
+    train, val = make_train_val_split(
+        df,
+        train_ratio=0.7,
+        gap_days=gap_days
+    )
+
+    # Check expected training and validation dates
+    assert train["Date"].tolist() == dates[:train_days].repeat(2).tolist()
+    assert val["Date"].tolist() == dates[3:].repeat(2).tolist()
+
+
+def test_validation_location_is_excluded_from_training(full_df):
+    """Ensure validation-only locations do not affect training features."""
+
+    # Prepare chronologically sorted observations
+    df = full_df.dropna(subset=["RainTomorrow"]).sort_values("Date").copy()
+
+    # Introduce a new location exclusively in the validation period
+    df.loc[df.index[-1], "Location"] = "NewStation"
+
+    # Prepare training and validation data
+    X_train, _, X_val, _ = prepare_training_data(df, gap_days=1)
+
+    # Check that the new location only exists in validation features
+    assert "Location_NewStation" not in X_train.columns
+    assert X_val["Location_NewStation"].sum() == 1
+
+
+@pytest.mark.parametrize("ratio", [-0.1, 0, 1, 1.1])
+def test_split_rejects_invalid_ratio(ratio):
+    df = pd.DataFrame({
+        "Date": pd.date_range("2020-01-01", periods=5)
+    })
+
+    with pytest.raises(ValueError, match="train_ratio"):
+        make_train_val_split(df, train_ratio=ratio, gap_days=0)
+
+
+def test_split_rejects_negative_gap():
+    df = pd.DataFrame({
+        "Date": pd.date_range("2020-01-01", periods=5)
+    })
+
+    with pytest.raises(ValueError, match="gap_days"):
+        make_train_val_split(df, gap_days=-1)
+
+
+def test_split_rejects_empty_data():
+    df = pd.DataFrame(columns=["Date"])
+
+    with pytest.raises(ValueError, match="Dataset must not be empty"):
+        make_train_val_split(df, gap_days=0)
+
+
+def test_split_rejects_gap_that_removes_all_training_rows():
+    df = pd.DataFrame({
+        "Date": pd.date_range("2020-01-01", periods=3)
+    })
+
+    with pytest.raises(ValueError, match="Training and validation sets"):
+        make_train_val_split(df, train_ratio=0.8, gap_days=2)
+
+
+def test_prepare_rejects_unknown_target(full_df):
+    df = full_df.copy()
+    df.loc[df.index[0], "RainTomorrow"] = "Maybe"
+
+    with pytest.raises(ValueError, match="Unexpected RainTomorrow label"):
+        prepare_training_data(df)
+        
