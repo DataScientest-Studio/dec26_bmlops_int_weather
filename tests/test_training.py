@@ -83,3 +83,55 @@ def test_registered_model_predicts_on_input_example(loaded_db, model_name):
     predictions = model.predict(X)
     assert len(predictions) == len(X)
     assert set(predictions) <= {0, 1}
+
+
+def test_training_logs_mlflow_metadata(loaded_db, model_name):
+    """Check that training logs parameters, metrics and datasets."""
+
+    # Train a new model
+    result = run_training(n_estimators=20, max_depth=3)
+
+    # Retrieve the corresponding MLflow run
+    run_id = result["mlflow"]["run_id"]
+    run = mlflow.get_run(run_id)
+
+    # Check run status
+    assert run.info.status == "FINISHED"
+
+    # Check hyperparameters
+    assert run.data.params["n_estimators"] == "20"
+    assert run.data.params["max_depth"] == "3"
+
+    # Check evaluation metrics
+    expected_metrics = {
+        "accuracy",
+        "precision",
+        "recall",
+        "f1",
+        "roc_auc",
+        "average_precision",
+        "log_loss",
+    }
+
+    assert expected_metrics.issubset(run.data.metrics)
+
+    # Check dataset logging
+    dataset_names = {
+        item.dataset.name
+        for item in run.inputs.dataset_inputs
+    }
+
+    assert "weather_training" in dataset_names
+    assert "weather_validation" in dataset_names
+
+    # Check chronological split metadata
+    assert "train_start_date" in run.data.params
+    assert "train_end_date" in run.data.params
+    assert "validation_start_date" in run.data.params
+    assert "validation_end_date" in run.data.params
+
+    assert (
+        run.data.params["train_end_date"]
+        < run.data.params["validation_start_date"]
+    )
+    
