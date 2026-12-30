@@ -1,55 +1,67 @@
 import mlflow
 import numpy as np
+import pytest
 from sklearn.metrics import roc_auc_score
 
+from src.features.build_features import load_db
 from src.models.train_model import (
-    make_train_test_split,
+    prepare_training_data,
     register_and_maybe_promote_champion,
     run_training,
     train_model,
 )
 
 
-def test_split_is_chronological_and_has_both_classes(loaded_db):
-    X_train, y_train, X_test, y_test = make_train_test_split()
-    assert len(X_train) > len(X_test) > 0
-    assert set(y_train) == {0, 1} and set(y_test) == {0, 1}
-    assert "Date" not in X_train.columns and "RainTomorrow" not in X_train.columns
+@pytest.fixture
+def prepared_data(loaded_db):
+    """Load and prepare training and validation data for testing."""
+    df = load_db()
+    return prepare_training_data(df)
 
 
-def test_first_model_becomes_champion(loaded_db, model_name):
-    X_train, y_train, X_test, y_test = make_train_test_split()
-    res = register_and_maybe_promote_champion(train_model(X_train, y_train, 30, 4), X_test, y_test)
+def test_split_is_chronological_and_has_both_classes(prepared_data):
+    X_train, y_train, X_val, y_val = prepared_data
+
+    assert len(X_train) > len(X_val) > 0
+    assert set(y_train) == {0, 1}
+    assert set(y_val) == {0, 1}
+    assert "Date" not in X_train.columns
+    assert "RainTomorrow" not in X_train.columns
+
+
+def test_first_model_becomes_champion(prepared_data, model_name):
+    X_train, y_train, X_val, y_val = prepared_data
+    res = register_and_maybe_promote_champion(train_model(X_train, y_train, 30, 4), X_val, y_val)
     assert res["promoted"] is True and res["version"] == "1"
     assert res["reason"] == "no champion yet"
 
 
-def test_weaker_model_is_not_promoted(loaded_db, model_name):
-    X_train, y_train, X_test, y_test = make_train_test_split()
-    register_and_maybe_promote_champion(train_model(X_train, y_train, 40, 4), X_test, y_test)
-    weak = register_and_maybe_promote_champion(train_model(X_train, y_train, 1, 1), X_test, y_test)
+def test_weaker_model_is_not_promoted(prepared_data, model_name):
+    X_train, y_train, X_val, y_val = prepared_data
+    register_and_maybe_promote_champion(train_model(X_train, y_train, 40, 4), X_val, y_val)
+    weak = register_and_maybe_promote_champion(train_model(X_train, y_train, 1, 1), X_val, y_val)
     assert weak["promoted"] is False
     assert weak["candidate_metric"] < weak["champion_metric_same_test"]
     assert weak["champion_version"] == "1"
 
 
-def test_champion_is_rescored_on_the_same_test_set(loaded_db, model_name):
+def test_champion_is_rescored_on_the_same_test_set(prepared_data, model_name):
     """The champion must be judged on the candidate's test data, not on its own old metric."""
-    X_train, y_train, X_test, y_test = make_train_test_split()
+    X_train, y_train, X_val, y_val = prepared_data
     champ = train_model(X_train, y_train, 40, 4)
-    register_and_maybe_promote_champion(champ, X_test, y_test)
+    register_and_maybe_promote_champion(champ, X_val, y_val)
 
-    X_sub, y_sub = X_test.iloc[::2], y_test.iloc[::2]  # a different test set
+    X_sub, y_sub = X_val.iloc[::2], y_val.iloc[::2]  # a different test set
     res = register_and_maybe_promote_champion(train_model(X_train, y_train, 1, 1), X_sub, y_sub)
     expected = roc_auc_score(y_sub, champ.predict_proba(X_sub)[:, 1])
     assert np.isclose(res["champion_metric_same_test"], expected)
 
 
-def test_min_delta_blocks_marginal_gain(loaded_db, model_name):
-    X_train, y_train, X_test, y_test = make_train_test_split()
+def test_min_delta_blocks_marginal_gain(prepared_data, model_name):
+    X_train, y_train, X_val, y_val = prepared_data
     m = train_model(X_train, y_train, 30, 4)
-    register_and_maybe_promote_champion(m, X_test, y_test)
-    res = register_and_maybe_promote_champion(m, X_test, y_test, min_delta=0.05)  # identical model
+    register_and_maybe_promote_champion(m, X_val, y_val)
+    res = register_and_maybe_promote_champion(m, X_val, y_val, min_delta=0.05)  # identical model
     assert res["promoted"] is False
 
 
