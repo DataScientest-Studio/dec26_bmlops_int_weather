@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 from sklearn.metrics import roc_auc_score
 
+from src.config import FORECAST_HORIZON_DAYS
 from src.features.build_features import load_db
 from src.models.train_model import (
     prepare_training_data,
@@ -113,6 +114,7 @@ def test_training_logs_mlflow_metadata(loaded_db, model_name):
     # Check hyperparameters
     assert run.data.params["n_estimators"] == "20"
     assert run.data.params["max_depth"] == "3"
+    assert run.data.params["gap_days"] == str(FORECAST_HORIZON_DAYS)
 
     # Check evaluation metrics
     expected_metrics = {
@@ -146,4 +148,3 @@ def test_training_logs_mlflow_metadata(loaded_db, model_name):
         run.data.params["train_end_date"]
         < run.data.params["validation_start_date"]
     )
-    

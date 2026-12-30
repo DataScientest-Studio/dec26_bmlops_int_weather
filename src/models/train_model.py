@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 
 import mlflow
 from mlflow.tracking import MlflowClient
+import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
     average_precision_score,
@@ -27,6 +28,7 @@ from src.config import (
     MLFLOW_TRACKING_URI,
     PATH_MODEL_DIR,
     XGBOOST_PARAMS_DEFAULT,
+    FORECAST_HORIZON_DAYS,
 )
 from src.features.build_features import load_db, preprocess_data
 
@@ -97,12 +99,13 @@ def _log_dataset(X, y, context: str):
     mlflow.log_input(dataset, context=context)
 
 
-def _log_split_metadata(train, val, train_ratio):
+def _log_split_metadata(train, val, train_ratio, gap_days):
     """Log observation periods, the configured split and positive class ratios."""
 
     # Log split configuration and observation periods
     mlflow.log_params({
         "train_ratio": train_ratio,
+        "gap_days": gap_days,
         "train_start_date": train["Date"].min().date().isoformat(),
         "train_end_date": train["Date"].max().date().isoformat(),
         "validation_start_date": val["Date"].min().date().isoformat(),
@@ -270,12 +273,19 @@ def run_training(
     }
 
 
-def make_train_val_split(df, train_ratio=0.8):
-    """Split observations chronologically without overlapping dates."""
+def make_train_val_split(
+    df,
+    train_ratio=0.8,
+    gap_days=FORECAST_HORIZON_DAYS
+):
+    """Split observations chronologically with a configurable time gap."""
 
     # Validate inputs
     if not 0 < train_ratio < 1:
         raise ValueError("train_ratio must be between 0 and 1.")
+
+    if gap_days < 0:
+        raise ValueError("gap_days must not be negative.")
 
     if df.empty:
         raise ValueError("Dataset must not be empty.")
@@ -287,8 +297,10 @@ def make_train_val_split(df, train_ratio=0.8):
     split_idx = int(len(df) * train_ratio)
     split_date = df.iloc[split_idx]["Date"]
 
-    # Split data without overlapping dates
-    train = df[df["Date"] < split_date]
+    # Exclude observations whose target falls into the validation period
+    gap = pd.Timedelta(days=gap_days)
+
+    train = df[df["Date"] < split_date - gap]
     val = df[df["Date"] >= split_date]
 
     # Validate split
@@ -298,7 +310,7 @@ def make_train_val_split(df, train_ratio=0.8):
     return train, val
 
 
-def prepare_training_data(df, train_ratio=0.8):
+def prepare_training_data(df, train_ratio=0.8, gap_days=FORECAST_HORIZON_DAYS):
     """Prepare weather observations for training and validation."""
 
     # Preprocess data
@@ -309,11 +321,15 @@ def prepare_training_data(df, train_ratio=0.8):
     df_pp["RainTomorrow"] = df_pp["RainTomorrow"].astype(int)
 
     # Split data chronologically
-    train, val = make_train_val_split(df_pp, train_ratio)
+    train, val = make_train_val_split(
+        df_pp,
+        train_ratio=train_ratio,
+        gap_days=gap_days
+    )
 
     # Log split metadata
     if mlflow.active_run() is not None:
-        _log_split_metadata(train, val, train_ratio)
+        _log_split_metadata(train, val, train_ratio, gap_days)
 
     # Separate features and target
     X_train = train.drop(columns=["RainTomorrow", "Date"])
