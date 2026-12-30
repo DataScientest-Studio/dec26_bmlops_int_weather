@@ -1,3 +1,4 @@
+from datetime import date as Date
 import logging
 import re
 from typing import Any, Dict, List, Literal, Optional, Union
@@ -84,7 +85,8 @@ class TrainingRequest(BaseModel):
 
 
 class WeatherObservation(BaseModel):
-    location: Optional[str] = None
+    date: Date
+    location: str = Field(..., min_length=1)
     mintemp: Optional[float] = None
     maxtemp: Optional[float] = None
     rainfall: Optional[float] = None

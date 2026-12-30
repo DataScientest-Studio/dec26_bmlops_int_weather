@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from src.api.main import app
 
-SAMPLE = {"location": "Sydney", "humidity3pm": 85, "pressure3pm": 1002, "raintoday": "Yes"}
+SAMPLE = {"date": "2020-06-15", "location": "Sydney", "humidity3pm": 85, "pressure3pm": 1002, "raintoday": "Yes"}
 
 
 @pytest.fixture()

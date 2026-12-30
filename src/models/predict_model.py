@@ -149,8 +149,6 @@ def predict_rain(
             "raintomorrow": "RainTomorrow",
         }
         df_for_prep = raw_df.rename(columns=rename_map).copy()
-        if "Date" not in df_for_prep.columns:
-            df_for_prep["Date"] = "2026-12-19"
         for col in ("Location", "WindGustDir", "WindDir9am", "WindDir3pm"):
             if col not in df_for_prep.columns:
                 df_for_prep[col] = None
@@ -158,7 +156,8 @@ def predict_rain(
         feature_names = getattr(sklearn_model, "feature_names_in_", None)
         if feature_names is not None:
             features_df = features_df.reindex(columns=feature_names, fill_value=0)
-        features_df = features_df.apply(pd.to_numeric, errors="coerce").fillna(0)
+        # Ensure numeric data types while preserving missing values for XGBoost
+        features_df = features_df.apply(pd.to_numeric, errors="coerce")
 
     if hasattr(model, "predict_proba") and not hasattr(model, "unwrap_python_model"):
         preds = predict_weather(model, features_df)
@@ -219,8 +218,21 @@ def predict_rain(
 
 if __name__ == "__main__":
     from src.models.train_model import make_train_test_split
+    from src.config import MLFLOW_TRACKING_URI, MLFLOW_MODEL_NAME
 
+    # Load evaluation data
+    _, _, X_test, y_test = make_train_test_split()
 
-    X_train, y_train, X_test, y_test = make_train_test_split()
-    show_metrics(X_test, y_test)
+    # Load champion model from MLflow
+    mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+    model_uri = f"models:/{MLFLOW_MODEL_NAME}@champion"
+    model = mlflow.sklearn.load_model(model_uri)
 
+    # Align features with training data
+    X_test = X_test.reindex(
+        columns=model.feature_names_in_,
+        fill_value=0
+    )
+
+    # Evaluate champion
+    show_metrics(model, X_test, y_test)
