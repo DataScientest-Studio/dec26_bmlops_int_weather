@@ -15,16 +15,53 @@ This file records each choice, why we made it, and what it costs.
 
 | Decision | Choice | Why |
 |---|---|---|
-| Model | XGBoost on a scikit-learn preprocessing step | Gradient boosting handles missing values (up to ≈ 48 % missing in some columns) and mixed features with little tuning; the brief points at gradient boosting. The brief says the model matters less than the chain |
-| Validation | Chronological split: oldest 80 % of dates train, newest 20 % test | A random split leaks the future (weather is autocorrelated) and would overstate performance |
-| Metric | ROC-AUC (accuracy and F1 also logged) | Independent of the threshold and robust to the 78/22 imbalance; accuracy alone would reward always answering "no rain" |
+| Model | XGBoost classifier with pandas-based preprocessing | Handles missing values natively and requires no feature scaling. Default hyperparameters are centrally defined in `src/config.py` and can be overridden during training. |
+| Validation | Chronological split with approximately 80% training and 20% validation data, keeping observations from the same date together | Simulates forecasting future observations using historical data and reduces the risk of temporal data leakage. |
+| Metric | ROC-AUC as primary model selection metric | Measures discrimination across classification thresholds. Accuracy, precision, recall, F1, average precision and log loss provide additional insights into classification performance and probability quality. |
 | Storage | SQLite file | Enough for ~150k rows and a single writer; zero infrastructure. Only the API container touches it |
 | Registry | MLflow (SQLite backend), alias `@champion` | Versions, metrics, parameters and the promotion decision are all inspectable; the API serves by alias, so promotion needs no redeploy |
-| Promotion rule | Candidate and current champion are scored **on the same test set**; promote if candidate > champion + `min_delta` | Stored metrics of an old champion come from an older, smaller test period and are not comparable with a new one. Re-scoring removes that bias |
+| Promotion rule | Compare candidate and champion on the same validation dataset. Promote only if the candidate score exceeds the champion score plus `min_delta`. | Ensures a fair comparison on identical observations. Equal performance or a failed champion evaluation leaves the current champion unchanged. |
 | Serving | FastAPI, model cached in memory, `/model/reload` | Simple, typed inputs, auto-generated docs; reload picks up a promotion without a restart |
 | Orchestration | Airflow `@daily`: ingest → train → report, all through the API | One owner for data and models (the API) avoids shared files between containers and keeps the Airflow image minimal |
 | Data feed | Simulation: each run adds the next calendar day after the latest date in the database | Stateless and repeatable; it re-creates what production would see (one new day per day) |
 | Tests / CI | pytest on synthetic data in a temp folder; flake8; GitHub Actions | Protects the promotion rule and the simulation, which are the pieces that would silently go wrong |
+
+## Experiment tracking and model versioning
+
+### Experiment tracking
+
+MLflow tracks each training execution within a dedicated run.
+Manual logging provides explicit control over the parameters,
+metrics and datasets recorded during training.
+
+The following information is tracked:
+
+- XGBoost hyperparameters
+- Classification metrics
+- Training and validation datasets with their respective digests
+- Training and validation date ranges
+- Training split ratio
+- Positive class proportion in both datasets
+- Champion comparison score and promotion decision, where applicable
+
+### Model Registry
+
+Each newly trained model is registered as a separate model version.
+The registered version is identified using its training run ID
+to avoid selecting an unrelated version during concurrent training.
+
+The `champion` alias identifies the model selected for production.
+
+### Model signature and input example
+
+Each model registered through the training pipeline includes a model
+signature and an input example containing five preprocessed observations.
+
+The signature documents the expected input features, their data types
+and the prediction output format.
+
+An automated test verifies that the registered model can successfully
+generate predictions using its stored input example.
 
 ## Known weaknesses (honest list)
 
@@ -34,6 +71,7 @@ This file records each choice, why we made it, and what it costs.
 4. Predictions are not logged, so production performance cannot yet be measured against the next day's actual label.
 5. No baseline (e.g. "same as today") is compared; without it we cannot show the model adds value.
 6. The `.pkl` fallback can serve a non-promoted model if the registry is unavailable.
+7. MLflow tracks dataset metadata and digests. Full dataset versioning and reproducible dataset retrieval using DVC are planned for Phase 3.
 
 ## Next steps (in order ?? - upto discussion)
 
