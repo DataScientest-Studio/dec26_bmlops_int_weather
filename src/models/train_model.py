@@ -80,6 +80,23 @@ def _start_mlflow_run(run_name: str):
     return mlflow.start_run(run_name=run_name)
 
 
+def _log_dataset(X, y, context: str):
+    """Log the features and target as an input of the active MLflow run."""
+
+    # Combine features and target
+    df = X.assign(RainTomorrow=y)
+
+    # Create MLflow dataset
+    dataset = mlflow.data.from_pandas(
+        df,
+        targets="RainTomorrow",
+        name=f"weather_{context}"
+    )
+
+    # Link dataset to active MLflow run
+    mlflow.log_input(dataset, context=context)
+
+
 def register_and_maybe_promote_champion(
     model,
     X_test=None,
@@ -199,6 +216,10 @@ def run_training(
         # Prepare training and test data
         X_train, y_train, X_test, y_test = make_train_test_split()
 
+        # Log training and validation datasets
+        _log_dataset(X_train, y_train, context="training")
+        _log_dataset(X_test, y_test, context="validation")
+
         # Train model
         model = train_model(X_train, y_train, n_estimators, max_depth)
 
@@ -286,7 +307,7 @@ def save_model(model):
 
 
 if __name__ == "__main__":
-    results = run_training()
+    results = run_training(n_estimators=500, max_depth=8)
 
     print("Saved:", results["model_path"])
     print("MLflow:", results["mlflow"])
