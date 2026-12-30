@@ -1,9 +1,11 @@
+import mlflow
 import numpy as np
 from sklearn.metrics import roc_auc_score
 
 from src.models.train_model import (
     make_train_test_split,
     register_and_maybe_promote_champion,
+    run_training,
     train_model,
 )
 
@@ -49,3 +51,35 @@ def test_min_delta_blocks_marginal_gain(loaded_db, model_name):
     register_and_maybe_promote_champion(m, X_test, y_test)
     res = register_and_maybe_promote_champion(m, X_test, y_test, min_delta=0.05)  # identical model
     assert res["promoted"] is False
+
+
+def test_registered_model_predicts_on_input_example(loaded_db, model_name):
+    """Check that the registered model can predict on its saved example."""
+
+    # Train and register a new model
+    result = run_training(n_estimators=20, max_depth=3)
+    version = result["mlflow"]["version"]
+    uri = f"models:/{model_name}/{version}"
+
+    # Load model and metadata
+    path = mlflow.artifacts.download_artifacts(artifact_uri=uri)
+    metadata = mlflow.models.Model.load(path)
+    model = mlflow.sklearn.load_model(path)
+
+    # Check model signature
+    assert metadata.signature is not None
+    assert metadata.signature.outputs is not None
+
+    features = metadata.signature.inputs.input_names()
+    assert features == list(model.feature_names_in_)
+    assert "RainTomorrow" not in features
+
+    # Check input example
+    X = metadata.load_input_example(path)
+    assert X is not None and not X.empty
+    assert list(X.columns) == features
+
+    # Check predictions
+    predictions = model.predict(X)
+    assert len(predictions) == len(X)
+    assert set(predictions) <= {0, 1}
