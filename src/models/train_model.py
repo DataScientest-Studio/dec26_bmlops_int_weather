@@ -97,6 +97,25 @@ def _log_dataset(X, y, context: str):
     mlflow.log_input(dataset, context=context)
 
 
+def _log_split_metadata(train, val, train_ratio):
+    """Log observation periods, the configured split and positive class ratios."""
+
+    # Log split configuration and observation periods
+    mlflow.log_params({
+        "train_ratio": train_ratio,
+        "train_start_date": train["Date"].min().date().isoformat(),
+        "train_end_date": train["Date"].max().date().isoformat(),
+        "validation_start_date": val["Date"].min().date().isoformat(),
+        "validation_end_date": val["Date"].max().date().isoformat(),
+    })
+
+    # Log class distribution
+    mlflow.log_metrics({
+        "train_positive_ratio": float(train["RainTomorrow"].mean()),
+        "validation_positive_ratio": float(val["RainTomorrow"].mean()),
+    })
+
+
 def register_and_maybe_promote_champion(
     model,
     X_test=None,
@@ -264,6 +283,14 @@ def make_train_test_split(train_ratio=0.8):
     train = df_pp[df_pp["Date"] < split_date]
     test = df_pp[df_pp["Date"] >= split_date]
 
+    # Ensure both datasets contain observations
+    if train.empty or test.empty:
+        raise ValueError("Both training and validation data are required.")
+
+    # Log split metadata if an MLflow run is active
+    if mlflow.active_run() is not None:
+        _log_split_metadata(train, test, train_ratio)
+
     # Separate features and target
     X_train = train.drop(columns=["RainTomorrow", "Date"])
     y_train = train["RainTomorrow"]
@@ -307,7 +334,7 @@ def save_model(model):
 
 
 if __name__ == "__main__":
-    results = run_training(n_estimators=500, max_depth=8)
+    results = run_training(n_estimators=200, max_depth=3)
 
     print("Saved:", results["model_path"])
     print("MLflow:", results["mlflow"])
