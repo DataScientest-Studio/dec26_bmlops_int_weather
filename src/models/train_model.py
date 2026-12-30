@@ -310,22 +310,37 @@ def make_train_val_split(
     return train, val
 
 
-def prepare_training_data(df, train_ratio=0.8, gap_days=FORECAST_HORIZON_DAYS):
+def prepare_training_data(
+    df,
+    train_ratio=0.8,
+    gap_days=FORECAST_HORIZON_DAYS
+):
     """Prepare weather observations for training and validation."""
 
-    # Preprocess data
-    df_pp = preprocess_data(df)
-
     # Remove missing targets
-    df_pp = df_pp.dropna(subset=["RainTomorrow"]).copy()
-    df_pp["RainTomorrow"] = df_pp["RainTomorrow"].astype(int)
+    df = df.dropna(subset=["RainTomorrow"]).copy()
 
-    # Split data chronologically
+    # Convert dates for chronological splitting
+    df["Date"] = pd.to_datetime(df["Date"], format="mixed")
+
+    # Validate target values
+    if not df["RainTomorrow"].isin(["Yes", "No"]).all():
+        raise ValueError("Unexpected RainTomorrow label.")
+
+    # Split data before preprocessing to prevent data leakage
     train, val = make_train_val_split(
-        df_pp,
+        df,
         train_ratio=train_ratio,
         gap_days=gap_days
     )
+
+    # Preprocess training and validation data independently
+    train = preprocess_data(train)
+    val = preprocess_data(val)
+
+    # Convert targets to integers
+    train["RainTomorrow"] = train["RainTomorrow"].astype(int)
+    val["RainTomorrow"] = val["RainTomorrow"].astype(int)
 
     # Log split metadata
     if mlflow.active_run() is not None:
