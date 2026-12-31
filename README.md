@@ -22,8 +22,7 @@ orchestration. The focus is the chain around the model, not the model itself
   `daily_batches.py` simulates new days arriving (or fetches a recent day from Open-Meteo).
 * **Model:** XGBoost on a scikit-learn preprocessing step; chronological train/test split (last 20 % of dates = test).
 * **Registry:** every training run is logged in MLflow and registered. The new model is scored **and the current
-  champion is re-scored on the same test set**; the alias `@champion` moves only if the candidate is at least as good
-  (ROC-AUC, optional `min_delta`). The decision and reason are stored as run tags.
+  champion is re-scored on the same test set**; The `@champion` alias moves only if the candidate's ROC-AUC exceeds the champion's ROC-AUC by more than `min_delta`. The decision and reason are stored as run tags.
 * **Serving:** `src/api/main.py` loads `models:/weather_aus_rain_classifier@champion`
   (falls back to the newest local `.pkl` if the registry is unreachable).
 * **Orchestration:** `dags/weather_mlops_dag.py` — three tasks, all HTTP calls to the API.
@@ -91,7 +90,7 @@ Missing features are allowed (treated as missing values); unknown keys are ignor
 pytest -q
 ```
 
-21 tests cover the daily simulation (continues after the last date, no duplicates, completes), the chronological
+The automated tests cover the daily simulation (continues after the last date, no duplicates, completes), the chronological
 split, champion promotion (first model, weaker model rejected, champion re-scored on the candidate's test set,
 `min_delta`) and the API (train, predict, upload, ingest). Tests run in a temporary folder and never touch your
 database or `mlflow.db`. GitHub Actions (`.github/workflows/python-app.yml`) runs flake8 and pytest on `master` and

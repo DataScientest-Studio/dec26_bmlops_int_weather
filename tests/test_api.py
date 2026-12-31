@@ -163,18 +163,29 @@ def test_training_reload_failure_returns_503(client, loader, monkeypatch):
 
 
 def test_upload_reload_failure_returns_503(client, loader, monkeypatch):
-    # Avoid database writes, model files and real retraining.
+    """Return HTTP 503 if champion reload fails after successful upload training."""
+
+    # Avoid database writes
     monkeypatch.setattr(api, "append_data", Mock())
-    monkeypatch.setattr(api, "make_train_test_split", Mock(return_value=(None,) * 4))
-    monkeypatch.setattr(api, "train_model", Mock())
-    monkeypatch.setattr(api, "save_model", Mock(return_value="test.pkl"))
-    register = Mock(return_value={"promoted": True})
-    monkeypatch.setattr(api, "register_and_maybe_promote_champion", register)
+
+    # Simulate successful training
+    training = Mock(return_value={"status": "ok"})
+    monkeypatch.setattr(api, "run_training", training)
+
+    # Simulate MLflow registry outage
     loader.side_effect = RuntimeError("Simulated registry outage")
+
+    # Prepare CSV upload
     csv = b"Date,Location,Rainfall,RainTomorrow\n2020-06-15,Sydney,0,No\n"
-    response = client.post("/training/upload", files={"file": ("sample.csv", csv, "text/csv")})
+
+    response = client.post(
+        "/training/upload",
+        files={"file": ("sample.csv", csv, "text/csv")}
+    )
+
+    # Verify error handling
     assert response.status_code == 503, response.text
-    register.assert_called_once()
+    training.assert_called_once()
     loader.assert_called_once()
 
 

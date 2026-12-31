@@ -8,6 +8,7 @@ import pandas as pd
 from pydantic import BaseModel, Field
 
 from src.api.monitoring_routes import router as monitoring_router
+from src.config import XGBOOST_PARAMS_DEFAULT
 from src.data.daily_batches import fetch_open_meteo_recent_batch, ingest_batch_df, simulate_next_day_batch
 from src.data.make_dataset import append_data
 from src.features.build_features import WEATHER_COLUMNS
@@ -16,14 +17,7 @@ from src.models.predict_model import (
     load_champion,
     predict_rain,
 )
-from src.models.train_model import (
-    make_train_test_split,
-    run_training,
-    save_model,
-    train_model,
-    register_and_maybe_promote_champion,
-)
-
+from src.models.train_model import run_training
 
 logger = logging.getLogger(__name__)
 
@@ -57,9 +51,23 @@ def normalize_weather_df(df: pd.DataFrame) -> pd.DataFrame:
     normalized["Date"] = pd.to_datetime(normalized["Date"]).dt.strftime("%Y-%m-%d")
     return normalized
 
+
 class TrainingRequest(BaseModel):
-    n_estimators: int = Field(default=300, ge=10, le=1000, description="Number of boosting rounds")
-    max_depth: Optional[int] = Field(default=5, ge=2, le=100, description="Maximum tree depth (None for unlimited)")
+    """Hyperparameters for training a new XGBoost model."""
+
+    n_estimators: int = Field(
+        default=XGBOOST_PARAMS_DEFAULT["n_estimators"],
+        ge=10,
+        le=1000,
+        description="Number of boosting rounds"
+    )
+
+    max_depth: int = Field(
+        default=XGBOOST_PARAMS_DEFAULT["max_depth"],
+        ge=2,
+        le=100,
+        description="Maximum tree depth"
+    )
 
 
 class WeatherObservation(BaseModel):
@@ -153,37 +161,51 @@ def trigger_training(payload: Optional[TrainingRequest] = None) -> Dict[str, Any
         raise HTTPException(status_code=500, detail=f"Training failed: {exc}")
 
 
-@app.post("/training/upload", summary="Append CSV data and train a local model", tags=["Training"])
+@app.post(
+    "/training/upload",
+    summary="Append CSV data and train a new model",
+    tags=["Training"]
+)
 def training_upload(file: UploadFile = File(...)) -> Dict[str, Any]:
+    """Append new weather observations and trigger the training pipeline."""
+
     try:
+        # Read and normalize uploaded CSV
         df_new = pd.read_csv(file.file)
         df_new = normalize_weather_df(df_new)
-        append_data(df_new)
-        X_train, y_train, X_test, y_test = make_train_test_split()
-        model = train_model(X_train, y_train)
-        model_path = save_model(model)
 
-        promotion = register_and_maybe_promote_champion(model, X_test, y_test)
+        # Append new observations to database
+        append_data(df_new)
+
+        # Run training pipeline
+        result = run_training()
+
+        # Reload active champion
         _, model_source = load_champion(force_reload=True)
 
-        return {
-            "message": "Model successfully trained.",
-            "filename": file.filename,
-            "model_path": str(model_path),
-            "mlflow": promotion,
-            "active_model_source": model_source,
-        }
-    
+        # Extend training results with upload information
+        result["filename"] = file.filename
+        result["active_model_source"] = model_source
+        result["message"] = "Model successfully trained."
+
+        return result
+
+    except HTTPException:
+        raise
+
     except ChampionUnavailableError as exc:
         logger.exception("Champion loading failed")
         raise HTTPException(
             status_code=503,
             detail=str(exc)
         ) from exc
-    
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Upload training failed: {exc}")
 
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Upload training failed: {exc}"
+        ) from exc
+    
 
 @app.post("/predict/", tags=["Prediction"])
 def predict(payload: PredictRequest) -> Dict[str, Any]:

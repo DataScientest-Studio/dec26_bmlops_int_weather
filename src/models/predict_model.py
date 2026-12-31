@@ -1,4 +1,4 @@
-"Predict weather from a trained model."
+"""Predict weather from a trained model."""
 
 import os
 import threading
@@ -6,51 +6,16 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import mlflow
 import pandas as pd
-from sklearn.metrics import (
-    accuracy_score,
-    precision_score,
-    recall_score,
-    f1_score,
-    roc_auc_score,
-    average_precision_score,
-    log_loss
-)
 
 from src.features.build_features import WEATHER_COLUMNS, preprocess_data
+
 
 _CACHED_MODEL: Optional[Any] = None
 _CACHED_SOURCE: Optional[str] = None
 _MODEL_CACHE_LOCK = threading.Lock()
 
 
-def predict_weather(model, X_test):
-    y_pred = model.predict(X_test)
-    return y_pred
-
-
-def probability_weather(model, X_test):
-    y_prob = model.predict_proba(X_test)[:, 1]
-    return y_prob
-
-
-def show_metrics(model, X_test, y_test):
-    y_pred = predict_weather(model, X_test)
-    y_prob = probability_weather(model, X_test)
-    metrics = {
-        "accuracy": accuracy_score(y_test, y_pred),
-        "precision": precision_score(y_test, y_pred),
-        "recall": recall_score(y_test, y_pred),
-        "f1": f1_score(y_test, y_pred),
-        "roc_auc": roc_auc_score(y_test, y_prob),
-        "average_precision": average_precision_score(y_test, y_prob),
-        "log_loss": log_loss(y_test, y_prob)
-    }
-
-    for name, value in metrics.items():
-        print(f"{name}: {value:.4f}")
-
-
-def _load_mlflow_champion() -> Optional[Tuple[Any, str]]:
+def _load_mlflow_champion() -> Tuple[Any, str]:
     """Load the current champion model from the MLflow Model Registry."""
     model_name = os.getenv("MLFLOW_MODEL_NAME", "weather_aus_rain_classifier")
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"))
@@ -126,7 +91,7 @@ def predict_rain(
     ).astype(float)
 
     # Generate predictions
-    predictions = predict_weather(model, X)
+    predictions = model.predict(X)
 
     result = {
         "active_model_source": source,
@@ -136,23 +101,6 @@ def predict_rain(
 
     # Optionally include probabilities
     if return_probabilities:
-        result["probabilities"] = probability_weather(model, X).tolist()
+        result["probabilities"] = model.predict_proba(X)[:, 1].tolist()
 
     return result
-
-
-if __name__ == "__main__":
-    from src.models.train_model import make_train_test_split
-
-    _, _, X_test, y_test = make_train_test_split()
-
-    model, source = load_champion()
-
-    X_test = X_test.reindex(
-        columns=model.feature_names_in_,
-        fill_value=0
-    ).astype(float)
-
-    print(f"Evaluating {source}")
-
-    show_metrics(model, X_test, y_test)

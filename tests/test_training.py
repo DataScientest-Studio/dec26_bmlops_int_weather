@@ -1,9 +1,11 @@
+import mlflow
 import numpy as np
 from sklearn.metrics import roc_auc_score
 
 from src.models.train_model import (
     make_train_test_split,
     register_and_maybe_promote_champion,
+    run_training,
     train_model,
 )
 
@@ -49,3 +51,87 @@ def test_min_delta_blocks_marginal_gain(loaded_db, model_name):
     register_and_maybe_promote_champion(m, X_test, y_test)
     res = register_and_maybe_promote_champion(m, X_test, y_test, min_delta=0.05)  # identical model
     assert res["promoted"] is False
+
+
+def test_registered_model_predicts_on_input_example(loaded_db, model_name):
+    """Check that the registered model can predict on its saved example."""
+
+    # Train and register a new model
+    result = run_training(n_estimators=20, max_depth=3)
+    version = result["mlflow"]["version"]
+    uri = f"models:/{model_name}/{version}"
+
+    # Load model and metadata
+    path = mlflow.artifacts.download_artifacts(artifact_uri=uri)
+    metadata = mlflow.models.Model.load(path)
+    model = mlflow.sklearn.load_model(path)
+
+    # Check model signature
+    assert metadata.signature is not None
+    assert metadata.signature.outputs is not None
+
+    features = metadata.signature.inputs.input_names()
+    assert features == list(model.feature_names_in_)
+    assert "RainTomorrow" not in features
+
+    # Check input example
+    X = metadata.load_input_example(path)
+    assert X is not None and not X.empty
+    assert list(X.columns) == features
+
+    # Check predictions
+    predictions = model.predict(X)
+    assert len(predictions) == len(X)
+    assert set(predictions) <= {0, 1}
+
+
+def test_training_logs_mlflow_metadata(loaded_db, model_name):
+    """Check that training logs parameters, metrics and datasets."""
+
+    # Train a new model
+    result = run_training(n_estimators=20, max_depth=3)
+
+    # Retrieve the corresponding MLflow run
+    run_id = result["mlflow"]["run_id"]
+    run = mlflow.get_run(run_id)
+
+    # Check run status
+    assert run.info.status == "FINISHED"
+
+    # Check hyperparameters
+    assert run.data.params["n_estimators"] == "20"
+    assert run.data.params["max_depth"] == "3"
+
+    # Check evaluation metrics
+    expected_metrics = {
+        "accuracy",
+        "precision",
+        "recall",
+        "f1",
+        "roc_auc",
+        "average_precision",
+        "log_loss",
+    }
+
+    assert expected_metrics.issubset(run.data.metrics)
+
+    # Check dataset logging
+    dataset_names = {
+        item.dataset.name
+        for item in run.inputs.dataset_inputs
+    }
+
+    assert "weather_training" in dataset_names
+    assert "weather_validation" in dataset_names
+
+    # Check chronological split metadata
+    assert "train_start_date" in run.data.params
+    assert "train_end_date" in run.data.params
+    assert "validation_start_date" in run.data.params
+    assert "validation_end_date" in run.data.params
+
+    assert (
+        run.data.params["train_end_date"]
+        < run.data.params["validation_start_date"]
+    )
+    

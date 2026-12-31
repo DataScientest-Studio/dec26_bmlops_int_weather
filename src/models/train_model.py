@@ -1,6 +1,7 @@
 
 "Train a model."
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import joblib
 from math import isfinite
@@ -10,22 +11,109 @@ from typing import Any, Dict, Optional
 
 import mlflow
 from mlflow.tracking import MlflowClient
-from sklearn.metrics import accuracy_score, roc_auc_score
+from sklearn.metrics import (
+    accuracy_score,
+    average_precision_score,
+    f1_score,
+    log_loss,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
 from xgboost import XGBClassifier
 
-from src.config import MLFLOW_ARTIFACT_ROOT, PATH_MODEL_DIR
+from src.config import (
+    MLFLOW_ARTIFACT_ROOT,
+    MLFLOW_TRACKING_URI,
+    PATH_MODEL_DIR,
+    XGBOOST_PARAMS_DEFAULT,
+)
 from src.features.build_features import load_db, preprocess_data
 
 
 def _score(model, X, y) -> Dict[str, float]:
-    """Metrics of one model on one test set (columns aligned to what the model was trained on)."""
+    """Evaluate rain predictions on a dataset containing both classes."""
+
+    # Ensure both classes are present for ROC-AUC calculation
+    if set(y) != {0, 1}:
+        raise ValueError("ROC-AUC requires both classes (0 and 1).")
+
+    # Align features with training data
     cols = getattr(model, "feature_names_in_", None)
     if cols is not None:
         X = X.reindex(columns=list(cols), fill_value=0)
-    metrics = {"accuracy": float(accuracy_score(y, model.predict(X)))}
-    if hasattr(model, "predict_proba"):
-        metrics["roc_auc"] = float(roc_auc_score(y, model.predict_proba(X)[:, 1]))
-    return metrics
+
+    # Generate predictions and probabilities
+    y_pred = model.predict(X)
+    y_prob = model.predict_proba(X)[:, 1]
+
+    # Calculate evaluation metrics
+    return {
+        "accuracy": float(accuracy_score(y, y_pred)),
+        "precision": float(precision_score(y, y_pred, zero_division=0)),
+        "recall": float(recall_score(y, y_pred)),
+        "f1": float(f1_score(y, y_pred)),
+        "roc_auc": float(roc_auc_score(y, y_prob)),
+        "average_precision": float(average_precision_score(y, y_prob)),
+        "log_loss": float(log_loss(y, y_prob)),
+    }
+
+
+def _start_mlflow_run(run_name: str):
+    """Start an MLflow run in the weather forecasting experiment."""
+
+    # Configure tracking URI
+    mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+
+    # Create experiment if it does not exist
+    experiment = "weather_aus_rain"
+
+    if mlflow.get_experiment_by_name(experiment) is None:
+        mlflow.create_experiment(
+            experiment,
+            artifact_location=Path(MLFLOW_ARTIFACT_ROOT).resolve().as_uri(),
+        )
+
+    # Set active experiment
+    mlflow.set_experiment(experiment)
+
+    return mlflow.start_run(run_name=run_name)
+
+
+def _log_dataset(X, y, context: str):
+    """Log the features and target as an input of the active MLflow run."""
+
+    # Combine features and target
+    df = X.assign(RainTomorrow=y)
+
+    # Create MLflow dataset
+    dataset = mlflow.data.from_pandas(
+        df,
+        targets="RainTomorrow",
+        name=f"weather_{context}"
+    )
+
+    # Link dataset to active MLflow run
+    mlflow.log_input(dataset, context=context)
+
+
+def _log_split_metadata(train, val, train_ratio):
+    """Log observation periods, the configured split and positive class ratios."""
+
+    # Log split configuration and observation periods
+    mlflow.log_params({
+        "train_ratio": train_ratio,
+        "train_start_date": train["Date"].min().date().isoformat(),
+        "train_end_date": train["Date"].max().date().isoformat(),
+        "validation_start_date": val["Date"].min().date().isoformat(),
+        "validation_end_date": val["Date"].max().date().isoformat(),
+    })
+
+    # Log class distribution
+    mlflow.log_metrics({
+        "train_positive_ratio": float(train["RainTomorrow"].mean()),
+        "validation_positive_ratio": float(val["RainTomorrow"].mean()),
+    })
 
 
 def register_and_maybe_promote_champion(
@@ -36,27 +124,30 @@ def register_and_maybe_promote_champion(
     metric_name: str = "roc_auc",
     min_delta: float = 0.0,
     force_promote: bool = False,
+    run=None,
+    input_example=None,
 ) -> dict:
-    """Log the candidate, score it AND the current champion on the same test set,
-    and move the @champion alias only if the candidate wins by at least min_delta."""
-    model_name = os.getenv("MLFLOW_MODEL_NAME", "weather_aus_rain_classifier")
-    tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
-    mlflow.set_tracking_uri(tracking_uri)
-    client = MlflowClient()
-    alias = os.getenv("MLFLOW_MODEL_ALIAS", "champion")
+    """Register a candidate and compare it with the current champion."""
 
-    experiment = "weather_aus_rain"
-    if mlflow.get_experiment_by_name(experiment) is None:
-        mlflow.create_experiment(experiment, artifact_location=Path(MLFLOW_ARTIFACT_ROOT).resolve().as_uri())
-    mlflow.set_experiment(experiment)
+    model_name = os.getenv(
+        "MLFLOW_MODEL_NAME", "weather_aus_rain_classifier"
+    )
+    alias = os.getenv("MLFLOW_MODEL_ALIAS", "champion")
 
     has_test = X_test is not None and y_test is not None and len(X_test) > 0
 
-    # Candidate
-    with mlflow.start_run() as run:
+    # Reuse the active training run or start a standalone registration run
+    run_context = (
+        nullcontext(run) if run is not None
+        else _start_mlflow_run("Model_Registration")
+    )
+
+    with run_context as run:
+        client = MlflowClient()
+
+        # Candidate
         candidate_metrics = _score(model, X_test, y_test) if has_test else {}
-        for k, v in candidate_metrics.items():
-            mlflow.log_metric(k, v)
+        mlflow.log_metrics(candidate_metrics)
         candidate_score = candidate_metrics.get(metric_name)
         if has_test:
             mlflow.log_metric("test_rows", len(X_test))
@@ -66,6 +157,7 @@ def register_and_maybe_promote_champion(
             artifact_path=artifact_path,
             serialization_format="cloudpickle",
             registered_model_name=model_name,
+            input_example=input_example,
         )
         # Find the model version registered by this run
         run_id = run.info.run_id
@@ -135,15 +227,34 @@ def register_and_maybe_promote_champion(
 
 
 def run_training(
-    n_estimators: int = 100,
-    max_depth: Optional[int] = 12,
+    n_estimators: int = XGBOOST_PARAMS_DEFAULT["n_estimators"],
+    max_depth: Optional[int] = XGBOOST_PARAMS_DEFAULT["max_depth"],
 ) -> Dict[str, Any]:
-    """Train a model using existing pipeline helpers and return a summary dict."""
-    X_train, y_train, X_test, y_test = make_train_test_split()
+    """Run the complete training pipeline with MLflow tracking."""
 
-    model = train_model(X_train, y_train, n_estimators, max_depth)
-    model_path = save_model(model)
-    promotion = register_and_maybe_promote_champion(model, X_test, y_test)
+    with _start_mlflow_run("Model_Training") as run:
+
+        # Prepare training and test data
+        X_train, y_train, X_test, y_test = make_train_test_split()
+
+        # Log training and validation datasets
+        _log_dataset(X_train, y_train, context="training")
+        _log_dataset(X_test, y_test, context="validation")
+
+        # Train model
+        model = train_model(X_train, y_train, n_estimators, max_depth)
+
+        # Save model locally
+        model_path = save_model(model)
+
+        # Register model and compare with champion
+        promotion = register_and_maybe_promote_champion(
+            model,
+            X_test,
+            y_test,
+            run=run,
+            input_example=X_train.head(3).astype(float),
+        )
 
     return {
         "status": "ok",
@@ -154,6 +265,7 @@ def run_training(
         "test_rows": len(X_test),
         "mlflow": promotion,
     }
+
 
 def make_train_test_split(train_ratio=0.8):
     df = load_db()
@@ -174,6 +286,14 @@ def make_train_test_split(train_ratio=0.8):
     train = df_pp[df_pp["Date"] < split_date]
     test = df_pp[df_pp["Date"] >= split_date]
 
+    # Ensure both datasets contain observations
+    if train.empty or test.empty:
+        raise ValueError("Both training and validation data are required.")
+
+    # Log split metadata if an MLflow run is active
+    if mlflow.active_run() is not None:
+        _log_split_metadata(train, test, train_ratio)
+
     # Separate features and target
     X_train = train.drop(columns=["RainTomorrow", "Date"])
     y_train = train["RainTomorrow"]
@@ -183,16 +303,30 @@ def make_train_test_split(train_ratio=0.8):
 
     return X_train, y_train, X_test, y_test
 
-def train_model(X_train, y_train, n_estimators=300, max_depth=5):
-    model = XGBClassifier(
-        n_estimators=n_estimators,
-        max_depth=max_depth,
-        learning_rate=0.05,
-        random_state=42,
-        n_jobs=-1
-    )
+
+def train_model(
+    X_train,
+    y_train,
+    n_estimators=XGBOOST_PARAMS_DEFAULT["n_estimators"],
+    max_depth=XGBOOST_PARAMS_DEFAULT["max_depth"],
+):
+    """Train an XGBoost classifier with configurable hyperparameters."""
+
+    # Merge default and custom hyperparameters
+    hyperparams = XGBOOST_PARAMS_DEFAULT | {
+        "n_estimators": n_estimators,
+        "max_depth": max_depth,
+    }
+
+    # Log hyperparameters if an MLflow run is active
+    if mlflow.active_run() is not None:
+        mlflow.log_params(hyperparams)
+
+    model = XGBClassifier(**hyperparams)
     model.fit(X_train, y_train)
+
     return model
+
 
 def save_model(model):
     PATH_MODEL_DIR.mkdir(parents=True, exist_ok=True)
@@ -203,9 +337,8 @@ def save_model(model):
 
 
 if __name__ == "__main__":
-    X_train, y_train, X_test, y_test = make_train_test_split()
-    model = train_model(X_train, y_train)
-    model_path = save_model(model)
-    promotion = register_and_maybe_promote_champion(model, X_test, y_test)
-    print("Saved:", model_path, "MLflow:", promotion)
+    results = run_training(n_estimators=200, max_depth=3)
+
+    print("Saved:", results["model_path"])
+    print("MLflow:", results["mlflow"])
     
