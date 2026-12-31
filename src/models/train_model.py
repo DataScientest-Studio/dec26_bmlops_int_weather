@@ -28,7 +28,7 @@ from src.config import (
     MLFLOW_TRACKING_URI,
     PATH_MODEL_DIR,
     XGBOOST_PARAMS_DEFAULT,
-    FORECAST_HORIZON_DAYS,
+    TEMPORAL_GAP_DAYS_DEFAULT,
 )
 from src.features.build_features import load_db, preprocess_data
 
@@ -232,6 +232,7 @@ def register_and_maybe_promote_champion(
 def run_training(
     n_estimators: int = XGBOOST_PARAMS_DEFAULT["n_estimators"],
     max_depth: Optional[int] = XGBOOST_PARAMS_DEFAULT["max_depth"],
+    gap_days: int = TEMPORAL_GAP_DAYS_DEFAULT,
 ) -> Dict[str, Any]:
     """Run the complete training pipeline with MLflow tracking."""
 
@@ -241,7 +242,7 @@ def run_training(
         df = load_db()
 
         # Prepare training and validation data
-        X_train, y_train, X_val, y_val = prepare_training_data(df)
+        X_train, y_train, X_val, y_val = prepare_training_data(df, gap_days=gap_days)
 
         # Log training and validation datasets
         _log_dataset(X_train, y_train, context="training")
@@ -276,7 +277,7 @@ def run_training(
 def make_train_val_split(
     df,
     train_ratio=0.8,
-    gap_days=FORECAST_HORIZON_DAYS
+    gap_days=TEMPORAL_GAP_DAYS_DEFAULT
 ):
     """Split observations chronologically with a configurable time gap."""
 
@@ -313,7 +314,7 @@ def make_train_val_split(
 def prepare_training_data(
     df,
     train_ratio=0.8,
-    gap_days=FORECAST_HORIZON_DAYS
+    gap_days=TEMPORAL_GAP_DAYS_DEFAULT
 ):
     """Prepare weather observations for training and validation."""
 

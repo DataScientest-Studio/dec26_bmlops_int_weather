@@ -28,4 +28,4 @@ XGBOOST_PARAMS_DEFAULT = {
 }
 
 # Forecast horizon in calendar days
-FORECAST_HORIZON_DAYS = 1
+TEMPORAL_GAP_DAYS_DEFAULT = 1

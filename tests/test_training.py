@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 from sklearn.metrics import roc_auc_score
 
-from src.config import FORECAST_HORIZON_DAYS
+from src.config import TEMPORAL_GAP_DAYS_DEFAULT
 from src.features.build_features import load_db
 from src.models.train_model import (
     make_train_val_split,
@@ -116,7 +116,7 @@ def test_training_logs_mlflow_metadata(loaded_db, model_name):
     # Check hyperparameters
     assert run.data.params["n_estimators"] == "20"
     assert run.data.params["max_depth"] == "3"
-    assert run.data.params["gap_days"] == str(FORECAST_HORIZON_DAYS)
+    assert run.data.params["gap_days"] == str(TEMPORAL_GAP_DAYS_DEFAULT)
 
     # Check evaluation metrics
     expected_metrics = {
@@ -234,4 +234,29 @@ def test_prepare_rejects_unknown_target(full_df):
 
     with pytest.raises(ValueError, match="Unexpected RainTomorrow label"):
         prepare_training_data(df)
-        
+
+
+def test_run_training_with_custom_gap(loaded_db, model_name):
+    """Verify that a custom temporal gap is applied and logged."""
+
+    # Define a gap different from the default
+    gap_days = TEMPORAL_GAP_DAYS_DEFAULT + 1
+
+    # Train model with custom temporal gap
+    result = run_training(
+        n_estimators=20,
+        max_depth=3,
+        gap_days=gap_days
+    )
+
+    # Retrieve MLflow run
+    run = mlflow.get_run(result["mlflow"]["run_id"])
+
+    # Check logged gap
+    assert run.data.params["gap_days"] == str(gap_days)
+
+    # Check actual temporal gap
+    train_end = pd.Timestamp(run.data.params["train_end_date"])
+    val_start = pd.Timestamp(run.data.params["validation_start_date"])
+
+    assert (val_start - train_end).days == gap_days + 1
