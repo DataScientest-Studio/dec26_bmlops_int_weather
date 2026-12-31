@@ -2,16 +2,20 @@
 "Train a model."
 
 from datetime import datetime, timezone
-from pathlib import Path
 import joblib
-from xgboost import XGBClassifier
-from src.features.build_features import load_db, preprocess_data
-from typing import Any, Dict, Optional
+from math import isfinite
 import os
+from pathlib import Path
+from typing import Any, Dict, Optional
+
 import mlflow
 from mlflow.tracking import MlflowClient
 from sklearn.metrics import accuracy_score, roc_auc_score
+from xgboost import XGBClassifier
+
 from src.config import MLFLOW_ARTIFACT_ROOT, PATH_MODEL_DIR
+from src.features.build_features import load_db, preprocess_data
+
 
 def _score(model, X, y) -> Dict[str, float]:
     """Metrics of one model on one test set (columns aligned to what the model was trained on)."""
@@ -48,21 +52,7 @@ def register_and_maybe_promote_champion(
 
     has_test = X_test is not None and y_test is not None and len(X_test) > 0
 
-    # 1) Current champion, scored on the SAME test set as the candidate
-    champion_score = None
-    champion_version = None
-    champion_note = None
-    try:
-        champ_mv = client.get_model_version_by_alias(model_name, alias)
-        champion_version = str(champ_mv.version)
-        if has_test:
-            champ_model = mlflow.sklearn.load_model(f"models:/{model_name}@{alias}")
-            champion_score = _score(champ_model, X_test, y_test).get(metric_name)
-    except Exception as exc:
-        champ_mv = None if champion_version is None else champ_mv
-        champion_note = f"{type(exc).__name__}: {str(exc)[:120]}"
-
-    # 2) Candidate
+    # Candidate
     with mlflow.start_run() as run:
         candidate_metrics = _score(model, X_test, y_test) if has_test else {}
         for k, v in candidate_metrics.items():
@@ -70,8 +60,6 @@ def register_and_maybe_promote_champion(
         candidate_score = candidate_metrics.get(metric_name)
         if has_test:
             mlflow.log_metric("test_rows", len(X_test))
-        if champion_score is not None:
-            mlflow.log_metric("champion_score_same_test", champion_score)
 
         mlflow.sklearn.log_model(
             sk_model=model,
@@ -79,20 +67,51 @@ def register_and_maybe_promote_champion(
             serialization_format="cloudpickle",
             registered_model_name=model_name,
         )
-        versions = client.search_model_versions(f"name='{model_name}'")
-        version_str = str(max(int(v.version) for v in versions))
+        # Find the model version registered by this run
+        run_id = run.info.run_id
+        versions = client.search_model_versions(
+            filter_string=f"name = '{model_name}' AND run_id = '{run_id}'"
+        )
+        # Ensure exactly one model version is associated with this run
+        if len(versions) != 1:
+            raise ValueError(
+                f"Expected one version of {model_name} for run {run_id}, "
+                f"found {len(versions)}."
+            )
 
-        # 3) Decision
+        version_str = str(versions[0].version)
+
+        # Evaluate the current champion on the same data
+        if candidate_score is None or not isfinite(candidate_score):
+            raise ValueError(f"Invalid candidate score for {metric_name}")
+
+        registered_model = client.get_registered_model(model_name)
+        champion_version = registered_model.aliases.get(alias)
+        champion_score = None
+
+        if champion_version is not None:
+            champion_version = str(champion_version)
+            champion_uri = f"models:/{model_name}/{champion_version}"
+            champ_model = mlflow.sklearn.load_model(champion_uri)
+
+            champion_score = _score(
+                champ_model, X_test, y_test
+            ).get(metric_name)
+
+            if champion_score is None or not isfinite(champion_score):
+                raise ValueError(f"Invalid champion score for {metric_name}")
+
+            mlflow.log_metric("champion_score_same_test", champion_score)
+
+        # Decision
         if force_promote:
             promoted, reason = True, "forced"
         elif champion_version is None:
             promoted, reason = True, "no champion yet"
-        elif candidate_score is None or champion_score is None:
-            promoted, reason = True, f"champion could not be scored ({champion_note})"
-        elif candidate_score >= champion_score + min_delta:
-            promoted, reason = True, f"{metric_name} {candidate_score:.4f} >= {champion_score:.4f} + {min_delta}"
+        elif candidate_score > champion_score + min_delta:
+            promoted, reason = True, f"{metric_name} {candidate_score:.4f} > {champion_score:.4f} + {min_delta}"
         else:
-            promoted, reason = False, f"{metric_name} {candidate_score:.4f} < {champion_score:.4f} + {min_delta}"
+            promoted, reason = False, f"{metric_name} {candidate_score:.4f} <= {champion_score:.4f} + {min_delta}"
 
         if promoted:
             client.set_registered_model_alias(model_name, alias, version_str)

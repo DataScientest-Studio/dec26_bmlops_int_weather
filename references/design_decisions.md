@@ -20,7 +20,7 @@ This file records each choice, why we made it, and what it costs.
 | Metric | ROC-AUC (accuracy and F1 also logged) | Independent of the threshold and robust to the 78/22 imbalance; accuracy alone would reward always answering "no rain" |
 | Storage | SQLite file | Enough for ~150k rows and a single writer; zero infrastructure. Only the API container touches it |
 | Registry | MLflow (SQLite backend), alias `@champion` | Versions, metrics, parameters and the promotion decision are all inspectable; the API serves by alias, so promotion needs no redeploy |
-| Promotion rule | Candidate and current champion are scored **on the same test set**; promote if candidate ≥ champion + `min_delta` | Stored metrics of an old champion come from an older, smaller test period and are not comparable with a new one. Re-scoring removes that bias |
+| Promotion rule | Candidate and current champion are scored **on the same test set**; promote if candidate > champion + `min_delta` | Stored metrics of an old champion come from an older, smaller test period and are not comparable with a new one. Re-scoring removes that bias |
 | Serving | FastAPI, model cached in memory, `/model/reload` | Simple, typed inputs, auto-generated docs; reload picks up a promotion without a restart |
 | Orchestration | Airflow `@daily`: ingest → train → report, all through the API | One owner for data and models (the API) avoids shared files between containers and keeps the Airflow image minimal |
 | Data feed | Simulation: each run adds the next calendar day after the latest date in the database | Stateless and repeatable; it re-creates what production would see (one new day per day) |
