@@ -7,35 +7,39 @@ import sqlite3
 from src.config import PATH_DIR_DB, NAME_DB
 
 
-def load_db():
-    rename_map = {
-        "date": "Date",
-        "location": "Location",
-        "mintemp": "MinTemp",
-        "maxtemp": "MaxTemp",
-        "rainfall": "Rainfall",
-        "evaporation": "Evaporation",
-        "sunshine": "Sunshine",
-        "windgustdir": "WindGustDir",
-        "windgustspeed": "WindGustSpeed",
-        "winddir9am": "WindDir9am",
-        "winddir3pm": "WindDir3pm",
-        "windspeed9am": "WindSpeed9am",
-        "windspeed3pm": "WindSpeed3pm",
-        "humidity9am": "Humidity9am",
-        "humidity3pm": "Humidity3pm",
-        "pressure9am": "Pressure9am",
-        "pressure3pm": "Pressure3pm",
-        "cloud9am": "Cloud9am",
-        "cloud3pm": "Cloud3pm",
-        "temp9am": "Temp9am",
-        "temp3pm": "Temp3pm",
-        "raintoday": "RainToday",
-        "raintomorrow": "RainTomorrow",
+WEATHER_COLUMNS = {
+    "date": "Date",
+    "location": "Location",
+    "mintemp": "MinTemp",
+    "maxtemp": "MaxTemp",
+    "rainfall": "Rainfall",
+    "evaporation": "Evaporation",
+    "sunshine": "Sunshine",
+    "windgustdir": "WindGustDir",
+    "windgustspeed": "WindGustSpeed",
+    "winddir9am": "WindDir9am",
+    "winddir3pm": "WindDir3pm",
+    "windspeed9am": "WindSpeed9am",
+    "windspeed3pm": "WindSpeed3pm",
+    "humidity9am": "Humidity9am",
+    "humidity3pm": "Humidity3pm",
+    "pressure9am": "Pressure9am",
+    "pressure3pm": "Pressure3pm",
+    "cloud9am": "Cloud9am",
+    "cloud3pm": "Cloud3pm",
+    "temp9am": "Temp9am",
+    "temp3pm": "Temp3pm",
+    "raintoday": "RainToday",
+    "raintomorrow": "RainTomorrow",
     }
+
+
+def load_db():
     with sqlite3.connect(PATH_DIR_DB / f"{NAME_DB}.db") as conn:
         df = pd.read_sql_query("SELECT * FROM weather_data", conn)
-    return df.rename(columns=rename_map)
+
+    return df.rename(columns=WEATHER_COLUMNS)
+
 
 def preprocess_data(df):
     df = df.copy()
@@ -68,6 +72,7 @@ def preprocess_data(df):
         df["RainTomorrow"] = df["RainTomorrow"].map({"Yes": 1, "No": 0})
 
     return df
+
 
 if __name__ == "__main__":
     df = load_db()

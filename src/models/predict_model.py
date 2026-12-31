@@ -1,190 +1,106 @@
-"Predict weather from a trained model."
+"""Predict weather from a trained model."""
 
-from pathlib import Path
-
-import joblib
 import os
 import threading
 from typing import Any, Dict, List, Optional, Tuple, Union
+
 import mlflow
 import pandas as pd
-import numpy as np
-from src.features.build_features import preprocess_data
 
-_MODEL_CACHE_LOCK = threading.Lock()
+from src.features.build_features import WEATHER_COLUMNS, preprocess_data
+
+
 _CACHED_MODEL: Optional[Any] = None
 _CACHED_SOURCE: Optional[str] = None
+_MODEL_CACHE_LOCK = threading.Lock()
 
 
-from src.config import PATH_MODEL_DIR
-
-
-def grab_latest_model():
-    latest_model_path = max(PATH_MODEL_DIR.glob("model_*.pkl"), default=None)
-    return latest_model_path
-
-def load_model(model_path: Path):
-    return joblib.load(model_path)
-
-
-def _try_load_mlflow_champion() -> Optional[Tuple[Any, str]]:
-    """Attempt to load MLflow model alias @champion if configured and reachable."""
+def _load_mlflow_champion() -> Tuple[Any, str]:
+    """Load the current champion model from the MLflow Model Registry."""
     model_name = os.getenv("MLFLOW_MODEL_NAME", "weather_aus_rain_classifier")
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"))
 
     alias = os.getenv("MLFLOW_MODEL_ALIAS", "champion")
-    model_uri = f"models:/{model_name}@{alias}"
     client = mlflow.MlflowClient()
+
+    # Determine current champion version
     version = client.get_model_version_by_alias(model_name, alias)
-    model = mlflow.pyfunc.load_model(model_uri)
+
+    # Load the specific champion version as a native XGBoost classifier
+    model_uri = f"models:/{model_name}/{version.version}"
+    model = mlflow.sklearn.load_model(model_uri)
+
     return model, f"mlflow:{model_name}@{alias} (v{version.version})"
 
 
-def load_champion_or_local_model(force_reload: bool = False) -> Tuple[Any, str]:
-    """Return cached (model, source), preferring MLflow @champion and falling back to local."""
+class ChampionUnavailableError(RuntimeError):
+    """The champion could not be loaded from MLflow."""
+
+
+def load_champion(force_reload: bool = False) -> Tuple[Any, str]:
+    """Return the cached champion or load it from MLflow."""
     global _CACHED_MODEL, _CACHED_SOURCE
 
     with _MODEL_CACHE_LOCK:
+
+        # Return cached champion if available
         if not force_reload and _CACHED_MODEL is not None and _CACHED_SOURCE is not None:
             return _CACHED_MODEL, _CACHED_SOURCE
 
+        # Load champion from MLflow
         try:
-            mlflow_loaded = _try_load_mlflow_champion()
-            if mlflow_loaded is not None:
-                _CACHED_MODEL, _CACHED_SOURCE = mlflow_loaded
-                return _CACHED_MODEL, _CACHED_SOURCE
-        except Exception:
-            # Fall back cleanly to local artifacts when MLflow/registry is offline or unseeded.
-            pass
+            model, source = _load_mlflow_champion()
+        except Exception as exc:
+            raise ChampionUnavailableError(
+                "Could not load the MLflow champion."
+            ) from exc
 
-        model_path = grab_latest_model()
-        if model_path is None:
-            baseline = PATH_MODEL_DIR / "baseline_rf.joblib"
-            if baseline.exists():
-                model_path = baseline
-            else:
-                raise FileNotFoundError(
-                    f"No MLflow @champion model available and no local model found in {PATH_MODEL_DIR}"
-                )
-        model = load_model(model_path)
-        _CACHED_MODEL = model
-        _CACHED_SOURCE = f"local:{model_path}"
-        return _CACHED_MODEL, _CACHED_SOURCE
+        # Update cache only after successful loading
+        _CACHED_MODEL, _CACHED_SOURCE = model, source
+
+        return model, source
 
 
 def predict_rain(
     records: Union[Dict[str, Any], List[Dict[str, Any]]],
     return_probabilities: bool = True,
 ) -> Dict[str, Any]:
-    """Run predictions using the active champion or local model."""
-    model, model_source = load_champion_or_local_model(force_reload=False)
+    """Predict next-day rain for one or more weather observations."""
+
+    # Load champion model and its source
+    model, source = load_champion(force_reload=False)
+
+    # Convert single or multiple observations to DataFrame
     rows = records if isinstance(records, list) else [records]
-    raw_df = pd.DataFrame(rows)
+    raw_df = pd.DataFrame(rows).rename(columns=WEATHER_COLUMNS)
 
-    estimator = getattr(model, "_model_impl", None)
-    sklearn_model = getattr(estimator, "sklearn_model", model)
-    is_sklearn_pipeline = hasattr(sklearn_model, "named_steps") and "prep" in sklearn_model.named_steps
+    # Ensure all input columns exist
+    input_columns = [
+        col for col in WEATHER_COLUMNS.values()
+        if col != "RainTomorrow"
+    ]
+    raw_df = raw_df.reindex(columns=input_columns)
 
-    if is_sklearn_pipeline:
-        feature_names = getattr(sklearn_model, "feature_names_in_", None)
-        features_df = (
-            raw_df.reindex(columns=feature_names) if feature_names is not None else raw_df
-        )
-    else:
-        rename_map = {
-            "date": "Date",
-            "location": "Location",
-            "mintemp": "MinTemp",
-            "maxtemp": "MaxTemp",
-            "rainfall": "Rainfall",
-            "evaporation": "Evaporation",
-            "sunshine": "Sunshine",
-            "windgustdir": "WindGustDir",
-            "windgustspeed": "WindGustSpeed",
-            "winddir9am": "WindDir9am",
-            "winddir3pm": "WindDir3pm",
-            "windspeed9am": "WindSpeed9am",
-            "windspeed3pm": "WindSpeed3pm",
-            "humidity9am": "Humidity9am",
-            "humidity3pm": "Humidity3pm",
-            "pressure9am": "Pressure9am",
-            "pressure3pm": "Pressure3pm",
-            "cloud9am": "Cloud9am",
-            "cloud3pm": "Cloud3pm",
-            "temp9am": "Temp9am",
-            "temp3pm": "Temp3pm",
-            "raintoday": "RainToday",
-            "raintomorrow": "RainTomorrow",
-        }
-        df_for_prep = raw_df.rename(columns=rename_map).copy()
-        if "Date" not in df_for_prep.columns:
-            df_for_prep["Date"] = "2026-12-19"
-        for col in ("Location", "WindGustDir", "WindDir9am", "WindDir3pm"):
-            if col not in df_for_prep.columns:
-                df_for_prep[col] = None
-        features_df = preprocess_data(df_for_prep)
-        feature_names = getattr(sklearn_model, "feature_names_in_", None)
-        if feature_names is not None:
-            features_df = features_df.reindex(columns=feature_names, fill_value=0)
-        features_df = features_df.apply(pd.to_numeric, errors="coerce").fillna(0)
+    # Preprocess input data
+    features_df = preprocess_data(raw_df)
 
-    if hasattr(model, "predict_proba") and not hasattr(model, "unwrap_python_model"):
-        preds = model.predict(features_df)
-        if return_probabilities:
-            raw_probs = np.asarray(model.predict_proba(features_df)[:, 1])
-            probs = raw_probs[:, 1] if raw_probs.ndim == 2 and raw_probs.shape[1] > 1 else np.atleast_1d(raw_probs)
-        else:
-            probs = None
-    else:
-        pyfunc_output = model.predict(features_df)
-        probs = None
+    # Align features with training data
+    X = features_df.reindex(
+        columns=model.feature_names_in_,
+        fill_value=0
+    ).astype(float)
 
-        if hasattr(pyfunc_output, "columns"):
-            prob_cols = [c for c in pyfunc_output.columns if "prob" in str(c).lower()]
-            if prob_cols:
-                prob_arr = np.asarray(pyfunc_output[prob_cols[-1]])
-                probs = prob_arr[:, 1] if prob_arr.ndim == 2 and prob_arr.shape[1] > 1 else np.atleast_1d(prob_arr)
-            raw_preds = np.asarray(pyfunc_output.iloc[:, 0])
-        else:
-            raw_preds = np.asarray(pyfunc_output)
-            if raw_preds.ndim == 2 and raw_preds.shape[1] > 1:
-                probs = raw_preds[:, 1]
-                raw_preds = probs >= 0.5
+    # Generate predictions
+    predictions = model.predict(X)
 
-        preds = raw_preds
-
-        if return_probabilities and probs is None:
-            prob_estimator = sklearn_model
-            if not hasattr(prob_estimator, "predict_proba") and hasattr(model, "unwrap_python_model"):
-                unwrapped = model.unwrap_python_model()
-                for attr in ("sklearn_model", "model", "estimator", "_model"):
-                    candidate = getattr(unwrapped, attr, None)
-                    if candidate is not None and hasattr(candidate, "predict_proba"):
-                        prob_estimator = candidate
-                        break
-
-            if hasattr(prob_estimator, "predict_proba"):
-                est_features = getattr(prob_estimator, "feature_names_in_", None)
-                X_prob = (
-                    features_df.reindex(columns=est_features, fill_value=0)
-                    if est_features is not None
-                    else features_df
-                )
-                raw_probs = np.asarray(prob_estimator.predict_proba(X_prob))
-                probs = (
-                    raw_probs[:, 1]
-                    if raw_probs.ndim == 2 and raw_probs.shape[1] > 1
-                    else np.atleast_1d(raw_probs)
-                )
-
-    payload: Dict[str, Any] = {
-        "predictions": [bool(p) for p in preds],
+    result = {
+        "active_model_source": source,
+        "predictions": predictions.astype(bool).tolist(),
         "count": len(rows),
     }
-    if return_probabilities and probs is not None:
-        payload["probabilities"] = [float(p) for p in probs]
-    return payload
 
-if __name__ == "__main__":
-    pass
+    # Optionally include probabilities
+    if return_probabilities:
+        result["probabilities"] = model.predict_proba(X)[:, 1].tolist()
 
+    return result
