@@ -7,6 +7,7 @@ from sklearn.metrics import roc_auc_score
 from src.config import TEMPORAL_GAP_DAYS_DEFAULT
 from src.features.build_features import load_db
 from src.models.train_model import (
+    _score,
     make_train_val_split,
     prepare_training_data,
     register_and_maybe_promote_champion,
@@ -176,8 +177,8 @@ def test_split_keeps_dates_together_and_respects_gap(gap_days, train_days):
     assert val["Date"].tolist() == dates[3:].repeat(2).tolist()
 
 
-def test_validation_location_is_excluded_from_training(full_df):
-    """Ensure validation-only locations do not affect training features."""
+def test_model_scores_unseen_validation_location(full_df):
+    """Verify that the model can score observations from an unseen station."""
 
     # Prepare chronologically sorted observations
     df = full_df.dropna(subset=["RainTomorrow"]).sort_values("Date").copy()
@@ -186,11 +187,21 @@ def test_validation_location_is_excluded_from_training(full_df):
     df.loc[df.index[-1], "Location"] = "NewStation"
 
     # Prepare training and validation data
-    X_train, _, X_val, _ = prepare_training_data(df, gap_days=1)
+    X_train, y_train, X_val, y_val = prepare_training_data(df, gap_days=1)
 
     # Check that the new location only exists in validation features
     assert "Location_NewStation" not in X_train.columns
     assert X_val["Location_NewStation"].sum() == 1
+
+    # Train model
+    model = train_model(X_train, y_train, n_estimators=20, max_depth=3)
+
+    # Evaluate model on validation data containing the unseen location
+    metrics = _score(model, X_val, y_val)
+
+    # Check evaluation results
+    assert 0 <= metrics["accuracy"] <= 1
+    assert 0 <= metrics["roc_auc"] <= 1
 
 
 @pytest.mark.parametrize("ratio", [-0.1, 0, 1, 1.1])
