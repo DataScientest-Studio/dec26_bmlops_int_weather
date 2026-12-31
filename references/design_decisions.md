@@ -16,7 +16,9 @@ This file records each choice, why we made it, and what it costs.
 | Decision | Choice | Why |
 |---|---|---|
 | Model | XGBoost classifier with pandas-based preprocessing | Handles missing values natively and requires no feature scaling. Default hyperparameters are centrally defined in `src/config.py` and can be overridden during training. |
-| Validation | Chronological split with approximately 80% training and 20% validation data, keeping observations from the same date together | Simulates forecasting future observations using historical data and reduces the risk of temporal data leakage. |
+| Validation | Chronological split with approximately 80% training and 20% validation data. All observations from the same calendar day remain in the same partition. | Simulates forecasting future observations using historical data and prevents observations from the same date appearing in both partitions. |
+| Temporal gap | A configurable gap between training and validation, defaulting to one calendar day. | Accounts for the forecast horizon of RainTomorrow and prevents training labels from overlapping with the validation period. |
+| Preprocessing | Training and validation data are preprocessed independently after the chronological split. | Prevents information about future categories from influencing the training feature schema. |
 | Metric | ROC-AUC as primary model selection metric | Measures discrimination across classification thresholds. Accuracy, precision, recall, F1, average precision and log loss provide additional insights into classification performance and probability quality. |
 | Storage | SQLite file | Enough for ~150k rows and a single writer; zero infrastructure. Only the API container touches it |
 | Registry | MLflow (SQLite backend), alias `@champion` | Versions, metrics, parameters and the promotion decision are all inspectable; the API serves by alias, so promotion needs no redeploy |

@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 
 import mlflow
 from mlflow.tracking import MlflowClient
+import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
     average_precision_score,
@@ -27,6 +28,7 @@ from src.config import (
     MLFLOW_TRACKING_URI,
     PATH_MODEL_DIR,
     XGBOOST_PARAMS_DEFAULT,
+    TEMPORAL_GAP_DAYS_DEFAULT,
 )
 from src.features.build_features import load_db, preprocess_data
 
@@ -97,12 +99,13 @@ def _log_dataset(X, y, context: str):
     mlflow.log_input(dataset, context=context)
 
 
-def _log_split_metadata(train, val, train_ratio):
+def _log_split_metadata(train, val, train_ratio, gap_days):
     """Log observation periods, the configured split and positive class ratios."""
 
     # Log split configuration and observation periods
     mlflow.log_params({
         "train_ratio": train_ratio,
+        "gap_days": gap_days,
         "train_start_date": train["Date"].min().date().isoformat(),
         "train_end_date": train["Date"].max().date().isoformat(),
         "validation_start_date": val["Date"].min().date().isoformat(),
@@ -229,17 +232,21 @@ def register_and_maybe_promote_champion(
 def run_training(
     n_estimators: int = XGBOOST_PARAMS_DEFAULT["n_estimators"],
     max_depth: Optional[int] = XGBOOST_PARAMS_DEFAULT["max_depth"],
+    gap_days: int = TEMPORAL_GAP_DAYS_DEFAULT,
 ) -> Dict[str, Any]:
     """Run the complete training pipeline with MLflow tracking."""
 
     with _start_mlflow_run("Model_Training") as run:
 
-        # Prepare training and test data
-        X_train, y_train, X_test, y_test = make_train_test_split()
+        # Load historical weather observations
+        df = load_db()
+
+        # Prepare training and validation data
+        X_train, y_train, X_val, y_val = prepare_training_data(df, gap_days=gap_days)
 
         # Log training and validation datasets
         _log_dataset(X_train, y_train, context="training")
-        _log_dataset(X_test, y_test, context="validation")
+        _log_dataset(X_val, y_val, context="validation")
 
         # Train model
         model = train_model(X_train, y_train, n_estimators, max_depth)
@@ -250,10 +257,10 @@ def run_training(
         # Register model and compare with champion
         promotion = register_and_maybe_promote_champion(
             model,
-            X_test,
-            y_test,
+            X_val,
+            y_val,
             run=run,
-            input_example=X_train.head(3).astype(float),
+            input_example=X_train.head(5).astype(float),
         )
 
     return {
@@ -262,46 +269,92 @@ def run_training(
         "n_estimators": n_estimators,
         "max_depth": max_depth,
         "train_rows": len(X_train),
-        "test_rows": len(X_test),
+        "test_rows": len(X_val),
         "mlflow": promotion,
     }
 
 
-def make_train_test_split(train_ratio=0.8):
-    df = load_db()
-    df_pp = preprocess_data(df)
+def make_train_val_split(
+    df,
+    train_ratio=0.8,
+    gap_days=TEMPORAL_GAP_DAYS_DEFAULT
+):
+    """Split observations chronologically with a configurable time gap."""
 
-    # Remove missing targets
-    df_pp = df_pp.dropna(subset=["RainTomorrow"]).copy()
-    df_pp["RainTomorrow"] = df_pp["RainTomorrow"].astype(int)
+    # Validate inputs
+    if not 0 < train_ratio < 1:
+        raise ValueError("train_ratio must be between 0 and 1.")
+
+    if gap_days < 0:
+        raise ValueError("gap_days must not be negative.")
+
+    if df.empty:
+        raise ValueError("Dataset must not be empty.")
 
     # Sort data chronologically
-    df_pp = df_pp.sort_values("Date")
+    df = df.sort_values("Date")
 
     # Determine split date
-    split_idx = int(len(df_pp) * train_ratio)
-    split_date = df_pp.iloc[split_idx]["Date"]
+    split_idx = int(len(df) * train_ratio)
+    split_date = df.iloc[split_idx]["Date"]
 
-    # Chronological split without overlapping dates
-    train = df_pp[df_pp["Date"] < split_date]
-    test = df_pp[df_pp["Date"] >= split_date]
+    # Exclude observations whose target falls into the validation period
+    gap = pd.Timedelta(days=gap_days)
 
-    # Ensure both datasets contain observations
-    if train.empty or test.empty:
-        raise ValueError("Both training and validation data are required.")
+    train = df[df["Date"] < split_date - gap]
+    val = df[df["Date"] >= split_date]
 
-    # Log split metadata if an MLflow run is active
+    # Validate split
+    if train.empty or val.empty:
+        raise ValueError("Training and validation sets must not be empty.")
+
+    return train, val
+
+
+def prepare_training_data(
+    df,
+    train_ratio=0.8,
+    gap_days=TEMPORAL_GAP_DAYS_DEFAULT
+):
+    """Prepare weather observations for training and validation."""
+
+    # Remove missing targets
+    df = df.dropna(subset=["RainTomorrow"]).copy()
+
+    # Convert dates for chronological splitting
+    df["Date"] = pd.to_datetime(df["Date"], format="mixed")
+
+    # Validate target values
+    if not df["RainTomorrow"].isin(["Yes", "No"]).all():
+        raise ValueError("Unexpected RainTomorrow label.")
+
+    # Split data before preprocessing to prevent data leakage
+    train, val = make_train_val_split(
+        df,
+        train_ratio=train_ratio,
+        gap_days=gap_days
+    )
+
+    # Preprocess training and validation data independently
+    train = preprocess_data(train)
+    val = preprocess_data(val)
+
+    # Convert targets to integers
+    train["RainTomorrow"] = train["RainTomorrow"].astype(int)
+    val["RainTomorrow"] = val["RainTomorrow"].astype(int)
+
+    # Log split metadata
     if mlflow.active_run() is not None:
-        _log_split_metadata(train, test, train_ratio)
+        _log_split_metadata(train, val, train_ratio, gap_days)
 
     # Separate features and target
     X_train = train.drop(columns=["RainTomorrow", "Date"])
     y_train = train["RainTomorrow"]
 
-    X_test = test.drop(columns=["RainTomorrow", "Date"])
-    y_test = test["RainTomorrow"]
+    X_val = val.drop(columns=["RainTomorrow", "Date"])
+    y_val = val["RainTomorrow"]
 
-    return X_train, y_train, X_test, y_test
+    return X_train, y_train, X_val, y_val
 
 
 def train_model(

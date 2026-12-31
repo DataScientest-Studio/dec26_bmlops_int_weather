@@ -44,8 +44,11 @@ def load_db():
 def preprocess_data(df):
     df = df.copy()
 
-    # Make cyclic feature out of day_of_year, keep Date aswell for train/test split
-    df["Date"] = pd.to_datetime(df["Date"], format="mixed")
+    # Convert dates if not already in datetime format
+    if not pd.api.types.is_datetime64_any_dtype(df["Date"]):
+        df["Date"] = pd.to_datetime(df["Date"], format="mixed")
+
+    # Create cyclic features from the day of the year
     day = df["Date"].dt.day_of_year
     period = np.where(df["Date"].dt.is_leap_year, 366, 365)
     angle = 2 * np.pi * (day - 1) / period

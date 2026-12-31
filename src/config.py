@@ -26,3 +26,6 @@ XGBOOST_PARAMS_DEFAULT = {
     "random_state": 42,
     "n_jobs": -1,
 }
+
+# Forecast horizon in calendar days
+TEMPORAL_GAP_DAYS_DEFAULT = 1
